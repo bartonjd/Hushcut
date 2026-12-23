@@ -1,0 +1,134 @@
+"""One inference worker with independent, bounded export jobs."""
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from dataclasses import dataclass,field
+from pathlib import Path
+import threading
+import os
+from time import monotonic
+from PySide6.QtCore import QThread, Signal
+from audio_engine import check, probe, regions, export, find_hits, index_words, Cancelled
+from recognition import signature, Recognizer
+from timings import COPY,write_map
+
+@dataclass(eq=False)
+class Track:
+    path: Path
+    meta: dict = field(default_factory=dict)
+    words: list | None = None
+    index: list = field(default_factory=list)
+    hits: list = field(default_factory=list)
+    sig: str = ''
+    model: str = ''
+    runtime: str = ''
+    status: str = 'Waiting'
+    output: Path | None = None
+    error: str = ''
+    audio: int = 0
+    choices: list = field(default_factory=list)
+
+    def rematch(self, entries):
+        if self.words is not None:
+            old = {(h.label,h.context,h.original or (h.start,h.end)):h for h in self.hits}
+            self.hits = find_hits(self.words,entries,self.index)
+            for h in self.hits:
+                prev = old.get((h.label,h.context,(h.start,h.end)))
+                if prev:
+                    h.enabled,h.start,h.end,h.original = prev.enabled,prev.start,prev.end,prev.original
+
+@dataclass(frozen=True)
+class Settings:
+    model: str
+    device: str
+    entries: str
+    mode: str
+    pad: float
+    folder: str
+    automatic: bool
+    output: str = COPY
+    fast: bool = True
+
+class MovieScan(QThread):
+    """Inspect stream metadata without holding up the GUI on a large network file."""
+    result = Signal(object,object)
+    def __init__(self,tracks):
+        super().__init__()
+        self.tracks = tracks
+
+    def run(self):
+        for track in self.tracks:
+            if self.isInterruptionRequested():
+                return
+            try:
+                info = probe(track.path,None)
+            except Exception as exc:
+                info = str(exc)
+            self.result.emit(track,info)
+
+class Batch(QThread):
+    event = Signal(object,str,object)
+    def __init__(self,tracks,options,analyze,engine):
+        super().__init__()
+        self.tracks = tracks
+        self.opts = options
+        self.analyze = analyze
+        self.engine = engine
+        self.stop = threading.Event()
+
+    def render(self, track, hits, sig, meta):
+        try:
+            check(self.stop)
+            spans = regions(hits,self.opts.pad)
+            if not spans:
+                self.event.emit(track,'skip',None)
+                return
+            if signature(track.path)!=sig:
+                raise RuntimeError('Audio changed on disk. Analyze again before exporting.')
+            updated = 0
+            def show(now,total):
+                nonlocal updated
+                if monotonic()-updated>.15:
+                    self.event.emit(track,'progress',('Exporting',min(.99,now/total) if total else 0))
+                    updated = monotonic()
+            if self.opts.output==COPY:
+                path = export(track.path,meta,spans,self.opts.mode,self.opts.folder,self.stop,show,self.opts.fast)
+            else:
+                path = write_map(track.path,meta,spans,self.opts.output,self.opts.folder,self.stop,sig)
+            self.event.emit(track,'saved',path)
+        except Cancelled:
+            self.event.emit(track,'cancel',None)
+        except Exception as exc:
+            self.event.emit(track,'error',str(exc))
+
+    def run(self):
+        pending = set()
+        workers = min(4,max(1,(os.cpu_count() or 4)//4)) if self.opts.fast else 2
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for track in self.tracks:
+                try:
+                    check(self.stop)
+                    if self.analyze:
+                        def show(label,fraction,t=track):
+                            self.event.emit(t,'progress',(label,fraction))
+                        show('Reading audio…',0)
+                        meta = probe(track.path,track.audio)
+                        words,device,sig = self.engine.analyze(track.path,meta,self.opts.model,
+                                                        self.opts.device,self.stop,show)
+                        check(self.stop)
+                        index = index_words(words)
+                        hits = find_hits(words,self.opts.entries,index)
+                        if (sig==track.sig and track.model==self.opts.model and track.words is not None
+                                and track.meta.get('audio',0)==track.audio):
+                            hits = track.hits
+                        self.event.emit(track,'ready',(meta,words,index,hits,sig,self.opts.model,device))
+                        if not self.opts.automatic:
+                            continue
+                    else:
+                        meta,hits,sig = track.meta,track.hits,track.sig
+                    if len(pending)>=workers:
+                        _,pending = wait(pending,return_when=FIRST_COMPLETED)
+                    check(self.stop)
+                    pending.add(pool.submit(self.render,track,hits,sig,meta))
+                except Cancelled:
+                    self.event.emit(track,'cancel',None)
+                except Exception as exc:
+                    self.event.emit(track,'error',str(exc))
