@@ -22,7 +22,7 @@ from preview import Waveform,icon
 from review import ReviewIndex,ReviewDelegate,RowPeek,HIGHLIGHT,masked_text,normalized
 
 HERE = Path(__file__).resolve().parent
-VERSION = '1.0.0b1'
+VERSION = '1.0.0b2'
 CONFIG = HOME/'settings.json'
 
 def label(text,name='',wrap=False):
@@ -198,13 +198,19 @@ class Window(QMainWindow):
         self.wave = Waveform()
         ed.addWidget(self.wave)
         self.original = button('▶  Original',lambda:self.listen(False))
+        self.selection = button('▶  Selection',lambda:self.listen(False,True))
+        self.selection.setToolTip('Hear only the current edit including padding, even if unchecked.')
+        self.fit_btn = button('Fit',self.fit_hit,'link')
+        self.fit_btn.setToolTip('Fit the selected word to nearby pauses. Reset restores recognition times.')
+        self.wave.available.connect(self.selection.setEnabled)
+        self.wave.available.connect(lambda ready:self.fit_btn.setEnabled(ready and not self.busy))
         self.edited = button('▶  Edited',lambda:self.listen(True))
         self.stop_sound = button('Stop',self.wave.stop,'link')
         self.wave.available.connect(self.original.setEnabled)
         self.wave.available.connect(self.edited.setEnabled)
         self.wave.available.connect(self.stop_sound.setEnabled)
         self.checked = label('','teal')
-        ed.addLayout(row(self.original,self.edited,self.stop_sound,None,self.checked))
+        ed.addLayout(row(self.original,self.selection,self.edited,self.stop_sound,None,self.checked))
         self.begin,self.end = QDoubleSpinBox(),QDoubleSpinBox()
         for w in (self.begin,self.end):
             w.setRange(0,9999999)
@@ -215,7 +221,7 @@ class Window(QMainWindow):
             w.setKeyboardTracking(False)
             w.valueChanged.connect(self.adjust_time)
         self.reset_time = button('Reset',self.reset_hit,'link')
-        ed.addLayout(row(label('Start','sub'),self.begin,label('End','sub'),self.end,None,self.reset_time))
+        ed.addLayout(row(label('Start','sub'),self.begin,label('End','sub'),self.end,None,self.fit_btn,self.reset_time))
         self.search = QLineEdit()
         self.search.setPlaceholderText('Find a match or context   (Ctrl+F)')
         self.find_key = QShortcut(QKeySequence.Find,self.edit)
@@ -289,6 +295,10 @@ class Window(QMainWindow):
         self.quiet.setToolTip('Reduce detected profanity by 18 dB in Original previews only, even for unchecked words.')
         box.addWidget(self.mask)
         box.addWidget(self.quiet)
+        self.fit_custom = QCheckBox('Fit custom words on analysis')
+        self.fit_custom.setChecked(p.get('fit_custom',True))
+        self.fit_custom.setToolTip('Use nearby pauses to protect adjacent speech and limit padding. Applies on Analyze queue. Excludes profanity and raw AAC.')
+        box.addWidget(self.fit_custom)
         box.addWidget(line())
         box.addWidget(label('EXPORT','section'))
         self.outkind = combo(OUTPUTS,p.get('output',COPY))
@@ -363,7 +373,7 @@ class Window(QMainWindow):
     def prefs(self):
         return dict(builtin=self.builtin.isChecked(),builtins=self.builtins,custom=self.custom.toPlainText(),
                     output=self.outkind.currentText(),fast=self.fast.isChecked(),
-                    mask=self.mask.isChecked(),quiet=self.quiet.isChecked(),
+                    mask=self.mask.isChecked(),quiet=self.quiet.isChecked(),fit_custom=self.fit_custom.isChecked(),
                     mode=self.mode.currentText(),pad=self.pad.value(),model=self.model.currentText(),
                     device=self.device.currentText(),folder=self.dest.text())
 
@@ -394,6 +404,7 @@ class Window(QMainWindow):
         for w in (self.begin,self.end,self.reset_time,self.check_all,self.check_none):
             w.setEnabled(not self.busy and bool(self.current_hit()))
         self.table.setEnabled(not self.busy)
+        self.fit_btn.setEnabled(not self.busy and self.wave.data is not None)
         t = self.current()
         self.reveal.setVisible(bool(t and t.output))
         if t:
@@ -521,22 +532,45 @@ class Window(QMainWindow):
                 return
             if hit.original is None:
                 hit.original = (hit.start,hit.end)
-            hit.start,hit.end = self.begin.value()-self.delay(),self.end.value()-self.delay()
+            a0,b0 = self.begin.value()-self.delay(),self.end.value()-self.delay()
+            hit.limits = (hit.limits[0] if abs(a0-hit.start)<.0005 else None,
+                          hit.limits[1] if abs(b0-hit.end)<.0005 else None)
+            hit.start,hit.end = a0,b0
             self.table.item(self.table.currentRow(),1).setText(a.stamp(self.begin.value()))
             if hit.start<self.wave.start+.25 or hit.end>self.wave.end-.25:
                 self.wave.load(self.current().path,hit,self.current().audio,self.delay())
             self.paint_spans()
 
+    def fit_hit(self):
+        from boundaries import fit
+        h = self.current_hit()
+        if not h or self.busy or self.wave.data is None:
+            return
+        if not fit(h,self.wave.data,self.wave.rate,self.wave.start):
+            self.message.setText('No clear pause found. Adjust Start or End and check Selection.')
+            return
+        self.table.item(self.table.currentRow(),1).setText(a.stamp(h.start+self.delay()))
+        self.select_hit()
+        self.message.setText('Fitted to nearby pauses. Check Selection before exporting.')
+
     def reset_hit(self):
         h = self.current_hit()
         if h and h.original:
             h.start,h.end = h.original
+            h.limits = (None,None)
+            h.original = None
             self.table.item(self.table.currentRow(),1).setText(a.stamp(h.start+self.delay()))
             self.select_hit()
 
     def paint_spans(self):
         track = self.current()
         self.wave.spans = a.regions(track.hits,self.pad.value()/1000) if track else []
+        hit = self.current_hit()
+        if hit:
+            left,right = a.interval(hit,self.pad.value()/1000)
+            fitted = ' · Padding limited at fitted edges' if hit.limits!=(None,None) else ''
+            self.selection.setToolTip(f'Hear {left+self.delay():.3f}–{right+self.delay():.3f} s including padding{fitted}')
+            self.fit_btn.setText('Fitted' if fitted else 'Fit')
         self.wave.update()
 
     def quiet_changed(self):
@@ -545,10 +579,14 @@ class Window(QMainWindow):
         self.original.setToolTip('Detected profanity is 18 dB quieter. Other words play at normal volume.'
             if self.quiet.isChecked() else 'Play the original recording at normal volume.')
 
-    def listen(self,edited):
+    def listen(self,edited,selection=False):
         try:
             quiet = self.view.quiet_intervals(self.current()) if self.view and self.quiet.isChecked() and not edited else ()
-            self.wave.play(self.edit_method() if edited else None,quiet)
+            if selection and self.current_hit():
+                bounds = a.interval(self.current_hit(),self.pad.value()/1000)
+                self.wave.play(None,quiet,(bounds[0],min(bounds[1],self.current().meta['duration'])))
+            else:
+                self.wave.play(self.edit_method() if edited else None,quiet)
         except (RuntimeError,OSError) as exc:
             self.message.setText(str(exc))
 
@@ -825,7 +863,8 @@ class Window(QMainWindow):
             self.rematch()
         opts = Settings(MODELS[self.model.currentText()],self.device.currentText(),
                         self.entries(),self.edit_method(),self.pad.value()/1000,
-                        self.dest.text(),self.auto.isChecked(),self.outkind.currentText(),self.fast.isChecked())
+                        self.dest.text(),self.auto.isChecked(),self.outkind.currentText(),self.fast.isChecked(),
+                        self.fit_custom.isChecked(),self.builtins)
         tracks = [t for t in self.tracks if analyze or any(h.enabled for h in t.hits)]
         if not tracks or not opts.entries.strip():
             return

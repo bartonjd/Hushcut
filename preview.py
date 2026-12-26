@@ -101,7 +101,7 @@ class Waveform(QWidget):
     def stop(self):
         winsound.PlaySound(None,0)
 
-    def play(self,mode,quiet=()):
+    def play(self,mode,quiet=(),selection=None):
         if self.data is None:
             return
         self.stop()
@@ -112,6 +112,12 @@ class Waveform(QWidget):
             data = audio.edit_block(data.copy(),round(self.start*self.rate),self.rate,frames,mode)
         elif quiet:
             data = quieter_original(data,self.start,self.rate,quiet)
+        if selection:
+            a,b = selection
+            lo,hi = round((a-self.start)*self.rate),round((b-self.start)*self.rate)
+            if lo<0 or hi>len(data)+1:
+                raise RuntimeError('This edit extends beyond the preview. Shorten the selection to audition it.')
+            data = data[lo:hi]
         name = str(Path(self.cache.name)/'sample.wav')
         with wave.open(name,'wb') as f:
             f.setparams((1,2,self.rate,0,'NONE',''))
@@ -135,10 +141,11 @@ class Waveform(QWidget):
             p.drawText(self.rect(),Qt.AlignCenter,self.message or 'Select a match to preview')
             return
         n = max(1,(w-28)//4)
-        stride = len(self.data)//n
-        if stride==0:
+        if not len(self.data):
             return
-        amp = np.max(np.abs(self.data[:n*stride].reshape(n,stride)),axis=1)
+        n = min(n,len(self.data))
+        bins = np.linspace(0,len(self.data),n,endpoint=False,dtype=int)
+        amp = np.maximum.reduceat(np.abs(self.data[:,0]),bins)
         amp = (amp/max(.005,float(amp.max())))**.72
         pos = lambda t: 14+(w-28)*(t-self.start)/(self.end-self.start)
         visible = [(a,b) for a,b in self.spans if b>=self.start and a<=self.end]
@@ -150,7 +157,7 @@ class Waveform(QWidget):
                 p.drawLine(round(x),10,round(x),h-25)
         mid = (h-15)//2
         for i,y in enumerate(amp):
-            x = 14+i*4
+            x = 14+(i+.5)*(w-28)/n
             inside = any(pos(a)<=x<=pos(b) for a,b in visible)
             p.setPen(QPen(QColor('#ffb27b' if inside else '#61dfc0'),2.3,Qt.SolidLine,Qt.RoundCap))
             dy = max(1,round((mid-15)*float(y)))

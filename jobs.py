@@ -9,6 +9,7 @@ from PySide6.QtCore import QThread, Signal
 from audio_engine import check, probe, regions, export, find_hits, index_words, Cancelled
 from recognition import signature, Recognizer
 from timings import COPY,write_map
+from boundaries import custom_hits,refine
 
 @dataclass(eq=False)
 class Track:
@@ -34,6 +35,7 @@ class Track:
                 prev = old.get((h.label,h.context,(h.start,h.end)))
                 if prev:
                     h.enabled,h.start,h.end,h.original = prev.enabled,prev.start,prev.end,prev.original
+                    h.limits = prev.limits
 
 @dataclass(frozen=True)
 class Settings:
@@ -46,6 +48,8 @@ class Settings:
     automatic: bool
     output: str = COPY
     fast: bool = True
+    fit_custom: bool = True
+    profanity: str = ''
 
 class MovieScan(QThread):
     """Inspect stream metadata without holding up the GUI on a large network file."""
@@ -118,7 +122,11 @@ class Batch(QThread):
                         hits = find_hits(words,self.opts.entries,index)
                         if (sig==track.sig and track.model==self.opts.model and track.words is not None
                                 and track.meta.get('audio',0)==track.audio):
-                            hits = track.hits
+                            from dataclasses import replace
+                            hits = [replace(h) for h in track.hits]
+                        if self.opts.fit_custom:
+                            candidates = list(custom_hits(hits,words,index,self.opts.profanity))
+                            refine(track.path,track.audio,candidates,self.stop,show)
                         self.event.emit(track,'ready',(meta,words,index,hits,sig,self.opts.model,device))
                         if not self.opts.automatic:
                             continue

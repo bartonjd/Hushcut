@@ -6,7 +6,7 @@ import subprocess
 import ssl
 import numpy as np
 from PySide6.QtCore import Qt
-from audio_engine import FF, QUIET, probe, export, clip
+from audio_engine import FF, PROBE, QUIET, probe, export, clip, Hit
 from recognition import Recognizer, libraries
 
 def run(app,window,arguments):
@@ -15,6 +15,9 @@ def run(app,window,arguments):
     app.processEvents()
     assert not window.grab().isNull() and window.styleSheet() + app.styleSheet()
     print('Hushcut',app.applicationVersion(),'interface OK')
+    for tool in (FF[0],PROBE):
+        result = subprocess.run([tool,'-version'],capture_output=True,check=True,creationflags=QUIET)
+        print(result.stdout.decode(errors='replace').splitlines()[0])
     # Exercise the TLS configuration needed for first-run model downloads.
     import certifi
     ssl.create_default_context(cafile=certifi.where())
@@ -37,6 +40,11 @@ def run(app,window,arguments):
         assert np.max(abs(samples[3000:18000]))>.01
         assert np.max(abs(samples[27000:44000]))<.001
         print('FFmpeg input, render and decoded silence OK')
+        from boundaries import refine
+        test = Hit(1.85,2.3,'target','')
+        refine(out,0,[test],stop,lambda *_:None)
+        assert 1.95<test.start<2.05, 'Could not align to the end of a known silence'
+        print('Word boundary fit OK')
         if arguments:
             source = Path(arguments[0]).resolve()
             options = arguments[1] if len(arguments)>1 else 'Auto'

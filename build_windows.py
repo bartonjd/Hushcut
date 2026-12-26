@@ -5,6 +5,29 @@ import os
 import subprocess
 import sys
 import tempfile
+import hashlib
+import zipfile
+import urllib.request
+
+ARCHIVE = 'ffmpeg-9.1-essentials_build.zip'
+URL = 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/'+ARCHIVE
+DIGEST = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+
+def media_tools(root):
+    """Fetch the pinned Windows static tools at build time, never at app startup."""
+    archive = root/ARCHIVE
+    if os.environ.get('HUSHCUT_FFMPEG_ZIP'):
+        archive = Path(os.environ['HUSHCUT_FFMPEG_ZIP'])
+    else:
+        urllib.request.urlretrieve(URL,archive)
+    with archive.open('rb') as f:
+        if hashlib.file_digest(f,'sha256').hexdigest()!=DIGEST:
+            raise ValueError('Unexpected FFmpeg archive checksum')
+    with zipfile.ZipFile(archive) as z:
+        for name in ('ffmpeg.exe','ffprobe.exe'):
+            (root/name).write_bytes(z.read(ARCHIVE[:-4]+'/bin/'+name))
+        return '\n\nFFmpeg and ffprobe\n'+URL+'\n'+''.join(
+            z.read(ARCHIVE[:-4]+'/'+doc).decode('utf8')+'\n' for doc in ('README.txt','LICENSE'))
 
 def build():
     if os.name!='nt':
@@ -21,7 +44,8 @@ def build():
         if not icon().pixmap(80,80).save(str(ico),'ICO'):
             raise RuntimeError('Icon creation failed')
         info = root/'version.txt'
-        info.write_text(f"""VSVersionInfo(ffi=FixedFileInfo(filevers=(1,0,0,1),prodvers=(1,0,0,1),
+        version = tuple(map(int,VERSION.replace('b','.').split('.')))
+        info.write_text(f"""VSVersionInfo(ffi=FixedFileInfo(filevers={version},prodvers={version},
         mask=0x3f,flags=0x2,OS=0x40004,fileType=1,subtype=0,date=(0,0)),
         kids=[StringFileInfo([StringTable('040904B0',[
         StringStruct('FileDescription','Hushcut audio and movie editor'),
@@ -30,6 +54,7 @@ def build():
         VarFileInfo([VarStruct('Translation',[1033,1200])])])""",encoding='utf8')
         notices = root/'THIRD-PARTY-NOTICES.txt'
         with notices.open('w',encoding='utf8') as out:
+            out.write(media_tools(root))
             out.write('Python\n'+(Path(sys.base_prefix)/'LICENSE.txt').read_text(encoding='utf8')+'\n')
             for pkg in sorted(metadata.distributions(),key=lambda d:d.name.lower()):
                 if pkg.name.lower() in ('pip','pefile','pywin32-ctypes','altgraph'):
@@ -55,6 +80,8 @@ def build():
         bundled_ca = Path(ssl.__file__).with_name('codex-rejected-cas.pem')
         if bundled_ca.is_file():
             args.extend(['--add-data',str(bundled_ca)+os.pathsep+'.'])
+        for tool in ('ffmpeg.exe','ffprobe.exe'):
+            args.extend(['--add-data',str(root/tool)+os.pathsep+'media'])
         for f in (src/'theme.qss',src/'check.svg',src/'up.svg',src/'down.svg',notices):
             args.extend(['--add-data',str(f)+os.pathsep+'.'])
         subprocess.run(args+[str(src/'start.pyw')],cwd=src,check=True)

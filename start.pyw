@@ -1,6 +1,5 @@
 """Windowed entry point with visible startup errors and a local diagnostic log."""
 import ctypes
-import os
 import sys
 import traceback
 from pathlib import Path
@@ -15,10 +14,6 @@ testing = sys.argv[1:2]==['--self-test']
 if getattr(sys,'frozen',False):
     import multiprocessing
     multiprocessing.freeze_support()
-    # FFmpeg and ffprobe can be supplied in a bin directory beside the EXE.
-    local_bin = Path(sys.executable).parent/'bin'
-    if local_bin.is_dir():
-        os.environ['PATH'] = str(local_bin)+os.pathsep+os.environ['PATH']
 log = (Path.cwd()/'hushcut-self-test.log' if testing else
        Path.home()/'.cache'/'hushcut'/'last-run.log')
 log.parent.mkdir(parents=True,exist_ok=True)

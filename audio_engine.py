@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess as sp
+import sys
 import tempfile
 import unicodedata
 import numpy as np
@@ -16,7 +17,13 @@ FORMATS = {'.m4b', '.m4a', '.mp3', '.aac', '.ogg'}
 MOVIES = {'.mp4','.m4v','.mkv'}
 SUPPORTED = FORMATS | MOVIES
 QUIET = getattr(sp, 'CREATE_NO_WINDOW', 0)
-FF = ['ffmpeg', '-hide_banner', '-v', 'error', '-nostdin', '-xerror']
+def media_tool(name):
+    if getattr(sys,'frozen',False):
+        return str(Path(sys._MEIPASS)/'media'/(name+'.exe'))
+    return name
+
+FF = [media_tool('ffmpeg'), '-hide_banner', '-v', 'error', '-nostdin', '-xerror']
+PROBE = media_tool('ffprobe')
 DEFAULTS = """ass
 asshole
 assholes
@@ -98,6 +105,8 @@ class Hit:
     original: tuple | None = None
     # Inclusive transcript token positions identify the exact match, even in repeated text.
     source: tuple | None = None
+    # A fitted edge can use only the padding inside its detected quiet gap.
+    limits: tuple = (None,None)
 
 def tokens(s):
     s = unicodedata.normalize('NFKC',s).casefold().replace('’',"'")
@@ -148,8 +157,13 @@ def find_hits(words, entries, index=None):
                         source=(first,last)))
     return hits
 
+def interval(hit,pad):
+    left,right = hit.limits
+    return (max(0,hit.start-pad,left or 0),
+            min(hit.end+pad,right) if right is not None else hit.end+pad)
+
 def regions(hits, pad):
-    spans = sorted((max(0,h.start-pad),h.end+pad) for h in hits if h.enabled)
+    spans = sorted(interval(h,pad) for h in hits if h.enabled)
     merged = []
     for a,b in spans:
         if merged and a <= merged[-1][1]:
@@ -161,9 +175,12 @@ def regions(hits, pad):
 def probe(path, audio=0):
     if path.suffix.lower() not in SUPPORTED:
         raise ValueError("Unsupported media extension")
-    if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
+    if getattr(sys,'frozen',False):
+        if not all(Path(tool).is_file() for tool in (FF[0],PROBE)):
+            raise RuntimeError("Embedded media tools unavailable. Download a fresh copy of Hushcut.")
+    elif not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
         raise RuntimeError("Install FFmpeg and ffprobe on PATH first.")
-    out = sp.run(['ffprobe','-v','error','-show_entries',
+    out = sp.run([PROBE,'-v','error','-show_entries',
         'format=duration,start_time:stream=index,codec_name,codec_type,channels,channel_layout,sample_rate,bit_rate,duration,start_time,profile:stream_tags=language,title,handler_name:stream_disposition=attached_pic,default,comment:chapter=start_time,end_time:chapter_tags=title',
         '-of','json',str(path)],capture_output=True,creationflags=QUIET,timeout=90)
     if out.returncode:
@@ -299,6 +316,8 @@ def movie_args(path,meta,fast):
     for s in meta['streams']:
         args += ['-map','0:a:0' if s['index']==stream['index'] else f"1:{s['index']}"]
     spec = f'a:{n}'
+    if meta['offset']:
+        args += ['-filter:'+spec,f"asetpts=PTS-STARTPTS+({meta['offset']})/TB"]
     args += ['-map_metadata','1','-map_chapters','1','-c','copy',
              '-map_metadata:s:'+spec,'1:s:'+spec]
     # An unfiltered alternate language/commentary remains selectable, never the default.
@@ -345,8 +364,7 @@ def _render(path, meta, spans, mode, folder, stop, progress,fast):
         output = Path(tmp)/('output'+ext)
         movie = meta.get('movie',False)
         audio = meta.get('audio',0)
-        timing = ['-itsoffset',str(meta['offset'])] if movie else []
-        args = FF + timing + ['-f','f32le','-ar',str(rate),'-ac',str(ch)]
+        args = FF + ['-f','f32le','-ar',str(rate),'-ac',str(ch)]
         if meta['layout'] and meta['layout']!='unknown':
             args += ['-channel_layout',meta['layout']]
         args += ['-i','pipe:0','-i',str(path)]

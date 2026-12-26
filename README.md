@@ -4,9 +4,9 @@ A Windows desktop editor for unprotected M4B, M4A, MP3, AAC and OGG recordings a
 
 ## Windows x64 beta
 
-1. Download **Hushcut-v1.0.0b1-windows-x64.exe** from the [beta release](https://github.com/bartonjd/Hushcut/releases/tag/v1.0.0b1). The unsigned EXE includes Python, Qt and the recognition engine. The release includes a SHA-256 checksum file and third-party notices.
-2. Put `ffmpeg.exe` and `ffprobe.exe` on PATH or in a **bin** folder beside the EXE. Use a [Windows FFmpeg build](https://ffmpeg.org/download.html#build-windows) with libmp3lame, libvorbis and libopus.
-3. Run the EXE and choose **CPU** or **Auto**. The first analysis downloads the selected model if missing. Later runs reuse it. No Python installation is required for the EXE.
+1. Download **Hushcut-v1.0.0b2-windows-x64.exe** from the [beta release](https://github.com/bartonjd/Hushcut/releases/tag/v1.0.0b2). Copy that one file to a Windows x64 computer. It includes Python, Qt, the speech engine, FFmpeg and ffprobe. There is no installer. The EXE is unsigned.
+2. Double-click the EXE. Allow a few seconds for the app to unpack its tools in your Windows temporary folder.
+3. Choose **Auto** or **CPU**. The first analysis needs internet access to download the selected speech model if missing. Later runs reuse it. No separate software installation is required for CPU mode.
 
 For GPU acceleration, use a compatible NVIDIA driver with CUDA 12 cuBLAS and cuDNN 9 available on PATH. The EXE also detects GPU libraries installed by the source launcher. Model weights and NVIDIA libraries are separate from the EXE.
 
@@ -51,7 +51,10 @@ AAC, AC-3, E-AC-3, DTS-family and TrueHD inputs use the local FFmpeg decoders. A
 The **Review** settings on the right are saved between sessions. They apply to the editable profanity list even when the profanity filter is off or an edit is unchecked. Custom-only terms remain visible and play at normal volume in **Original**.
 
 - **Mask profanity with asterisks** is on by default. It covers Match, Context, result tooltips and source file names. Turn it off to reveal the words without changing the selected row or search. Text you type into search and the editable lists remains readable. The underlying transcript cache contains the original words.
-- **Quieter profanity in Original** is off by default. Turn it on to lower detected profanity by 18 dB, including other detected profanity in the same excerpt. This applies only to playback of **Original**. The **Edited** preview and exported files always follow your selected edits. Speech recognition and word boundaries are imperfect, so some language may still be audible.
+- **Quieter profanity in Original** is off by default. Turn it on to lower detected profanity by 18 dB during Original and Selection playback. The Edited preview and exported files follow your selected edits. Speech recognition and word boundaries are imperfect, so some language may still be audible.
+- **Fit custom words on analysis** is on by default. When you choose **Analyze queue**, Hushcut looks for nearby pauses around custom matches and limits padding to those gaps. It also works with cached transcripts. This step skips profanity-list overlaps, raw AAC and edits you already adjusted. Where no clear boundary is available, check the recognition timing manually.
+- **Selection** plays just the current row's edit, including its effective padding, even if the row is unchecked. Hover for the time range. **Edited** lets you hear how the remaining words flow together.
+- Use **Fit** on a single row after changing the list or to fit a raw AAC excerpt. **Fitted** means at least one edge was adjusted to a pause. **Reset** restores the recognition times and ordinary padding. Manually changing an edge restores ordinary padding on that side. Connected speech, breaths and background sound can confuse gap detection. Check short words by ear.
 - Hover over a review row and hold **Alt** to see the first and last letters of each masked word in Match and Context. Words with three letters or fewer show only their first letter. For example, `red apple` appears as `r** a***e` when both words are masked. Each word in a phrase is treated separately.
 - While holding **Alt**, add **Ctrl** to read the entire row. Release **Ctrl** to return to partial masking. Release **Alt**, move away or switch windows to restore full masking. **Ctrl** alone leaves the row masked. Footer hints follow the keys you hold, and the selected edit stays in place.
 - All matches are **bold**. The underlined words in Context identify the particular occurrence for that row. This is especially useful when a name appears several times together.
@@ -94,11 +97,13 @@ py -3.12 -m venv .build-env
 .\.build-env\Scripts\python.exe -m pip install -r requirements-build.txt
 .\.build-env\Scripts\python.exe -B -m unittest -v
 .\.build-env\Scripts\python.exe -B build_windows.py
-Start-Process .\dist\Hushcut-v1.0.0b1-windows-x64.exe -ArgumentList '--self-test' -Wait
+Start-Process .\dist\Hushcut-v1.0.0b2-windows-x64.exe -ArgumentList '--self-test' -Wait
 Get-Content .\hushcut-self-test.log
 ```
 
-The self-test checks the interface, speech libraries, voice detector and a synthetic audio edit. To check transcription too, pass the path of a short speech recording and `CPU`, `GPU` or `Auto` after `--self-test`. The test uses a temporary transcript cache and ends the log with `PASS` on success.
+The builder downloads the [Gyan 9.1 essentials archive](https://github.com/GyanD/codexffmpeg/releases/tag/9.1), verifies its pinned SHA-256 and embeds the two unmodified FFmpeg tools. For offline builds set `HUSHCUT_FFMPEG_ZIP` to the downloaded archive. The release includes the build configuration, license and source link in THIRD-PARTY-NOTICES.txt, plus the corresponding FFmpeg source archive.
+
+The self-test checks the interface, bundled tools, speech libraries, voice detector, word fitting and a synthetic audio edit. To check transcription too, pass the path of a short speech recording and `CPU`, `GPU` or `Auto` after `--self-test`. The test uses a temporary transcript cache and ends the log with `PASS` on success.
 
 ## Engineering notes
 
