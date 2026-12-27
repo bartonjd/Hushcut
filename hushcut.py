@@ -15,16 +15,17 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QPushButt
     QProgressBar,QSizePolicy,QStackedWidget)
 from PySide6.QtGui import QShortcut,QKeySequence
 import audio_engine as a
-from jobs import Track,Batch,Settings,Recognizer,MovieScan
-from timings import COPY,RECIPE,SKIP,MUTE,OUTPUTS
+from jobs import Track,Batch,Settings,Recognizer,MediaScan
+from timings import COPY,RECIPE,SKIP,MUTE,OUTPUTS,load_map
+import decisions
 from language import Policy,LEVELS,MILD,MODERATE,lines
-from appearance import set_theme
+from appearance import set_theme,ThemePicker
 from recognition import HOME,MODELS,atomic_json
 from preview import Waveform,icon
 from review import ReviewIndex,ReviewDelegate,RowPeek,HIGHLIGHT,masked_text,normalized
 
 HERE = Path(__file__).resolve().parent
-VERSION = '1.0.0b4'
+VERSION = '1.0.0b5'
 CONFIG = HOME/'settings.json'
 
 def label(text,name='',wrap=False):
@@ -90,6 +91,9 @@ class Window(QMainWindow):
         self.closing = False
         self.timer = QTimer(self,singleShot=True,interval=350)
         self.timer.timeout.connect(self.rematch)
+        self.dirty = set()
+        self.save_timer = QTimer(self,singleShot=True,interval=350)
+        self.save_timer.timeout.connect(self.flush_reviews)
         try:
             prefs = json.loads(CONFIG.read_text(encoding='utf8'))
         except (OSError,ValueError):
@@ -108,9 +112,9 @@ class Window(QMainWindow):
         layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(0)
         layout.addWidget(self.sidebar())
-        self.dark.setChecked(prefs.get('dark',False))
-        set_theme(self.dark.isChecked())
-        self.dark.toggled.connect(set_theme)
+        self.theme.setCurrentText(prefs.get('theme','Dark' if prefs.get('dark') else 'Harbor'))
+        set_theme(self.theme.currentText())
+        self.theme.currentTextChanged.connect(set_theme)
         body = QWidget()
         main = column(body,0,0)
         panels = QHBoxLayout()
@@ -124,6 +128,10 @@ class Window(QMainWindow):
         self.mode.currentTextChanged.connect(self.mode_hint)
         self.outkind.currentTextChanged.connect(self.mode_hint)
         self.outkind.currentTextChanged.connect(self.refresh)
+        self.scope.currentIndexChanged.connect(self.refresh)
+        for signal in (self.mode.currentTextChanged,self.model.currentTextChanged,self.pad.valueChanged,
+                       self.fast.toggled,self.dest.textChanged):
+            signal.connect(self.refresh)
         self.soundtrack.currentIndexChanged.connect(self.choose_track)
         self.pad.valueChanged.connect(self.paint_spans)
         self.custom.textChanged.connect(lambda:self.timer.start())
@@ -149,7 +157,8 @@ class Window(QMainWindow):
         mark = label('')
         mark.setPixmap(self.windowIcon().pixmap(34,34))
         box.addLayout(row(mark,label('Hushcut','brand'),None))
-        box.addSpacing(18)
+        self.theme = ThemePicker()
+        box.addLayout(row(label('THEME','section'),None,self.theme))
         self.count = label('QUEUE  /  0','section')
         self.clear = button('Clear',self.clear_queue,'link')
         box.addLayout(row(self.count,None,self.clear))
@@ -164,8 +173,6 @@ class Window(QMainWindow):
         box.addWidget(self.queue,1)
         self.remove = button('Remove selected',self.remove_selected)
         box.addWidget(self.remove)
-        self.dark = QCheckBox('Dark mode')
-        box.addWidget(self.dark)
         box.addSpacing(8)
         box.addWidget(label('●   Local processing','section'))
         box.addWidget(label('Audio stays on this PC.','small'))
@@ -175,8 +182,11 @@ class Window(QMainWindow):
         area = QWidget()
         box = column(area,22,12)
         self.head = label('WORKSPACE','section')
-        self.reveal = button('Show output',self.open_output,'link')
-        box.addLayout(row(self.head,None,self.reveal))
+        self.reveal = button('Last output',self.open_output,'link')
+        self.load_btn = button('Load map',self.load_decisions,'link')
+        self.load_btn.setToolTip('Restore checkbox choices and timing from a saved Hushcut JSON map or recipe.')
+        self.review_saved = label('','sub')
+        box.addLayout(row(self.head,None,self.review_saved,self.load_btn,self.reveal))
         self.title = label('Audio cleanup','title')
         self.title.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         box.addWidget(self.title)
@@ -203,7 +213,7 @@ class Window(QMainWindow):
             empty.addWidget(text)
         self.browse = button('Choose files',self.pick_files,'primary')
         empty.addWidget(self.browse,0,Qt.AlignCenter)
-        self.types = label('M4B  ·  M4A  ·  MP3  ·  AAC  ·  OGG  ·  MKV  ·  MP4  ·  M4V','section',True)
+        self.types = label('M4B  ·  M4A  ·  MP3  ·  AAC  ·  OGG\nMKV  ·  MP4  ·  M4V','section')
         self.types.setAlignment(Qt.AlignCenter)
         empty.addWidget(self.types,0,Qt.AlignCenter)
         empty.addStretch()
@@ -338,10 +348,13 @@ class Window(QMainWindow):
         box.addWidget(self.quiet)
         self.fit_custom = QCheckBox('Fit custom words on analysis')
         self.fit_custom.setChecked(p.get('fit_custom',True))
-        self.fit_custom.setToolTip('Use nearby pauses to protect adjacent speech and limit padding. Applies on Analyze queue. Excludes profanity and raw AAC.')
+        self.fit_custom.setToolTip('Find pauses on Analyze or Refresh matches. Skips adjusted rows, profanity and raw AAC.')
         box.addWidget(self.fit_custom)
         box.addWidget(line())
         box.addWidget(label('EXPORT','section'))
+        self.auto = QCheckBox('Export newly analyzed files')
+        self.auto.setToolTip('Applies once. Reopened reviews and files needing decisions wait for manual export.')
+        box.addWidget(self.auto)
         self.outkind = combo(OUTPUTS,p.get('output',COPY))
         self.outkind.setToolTip('Choose a new media file or a timing map for the original.')
         box.addLayout(row(label('Save as','sub'),None,self.outkind))
@@ -375,8 +388,6 @@ class Window(QMainWindow):
         self.dest.setPlaceholderText('Beside original files')
         self.dest.setToolTip(self.dest.text())
         box.addLayout(row(self.dest,button('…',self.output_dir)))
-        self.auto = QCheckBox('Export after analysis')
-        self.auto.setToolTip('Automatically save all selected matches, without stopping to review.')
         return scroller
 
     def footer(self):
@@ -391,10 +402,13 @@ class Window(QMainWindow):
         self.status = QStackedWidget()
         self.status.addWidget(self.message)
         self.status.addWidget(self.hover_help)
+        self.scope = combo(['All files','Current file'],'All files')
+        self.scope.setAccessibleName('Queue action scope')
+        self.scope.setToolTip('Apply analysis and export to the whole queue or only the highlighted file.')
         self.run_btn = button('Analyze queue',lambda:self.launch(True),'primary')
         self.save_btn = button('Export edits',lambda:self.launch(False))
         self.cancel = button('Cancel',self.cancel_work)
-        actions = row(self.status,self.auto,self.cancel,self.save_btn,self.run_btn)
+        actions = row(self.status,self.scope,self.cancel,self.run_btn,self.save_btn)
         actions.setStretch(0,1)
         box.addLayout(actions)
         return foot
@@ -425,7 +439,8 @@ class Window(QMainWindow):
 
     def prefs(self):
         return dict(builtin=self.builtin.isChecked(),builtins=self.builtins,custom=self.custom.toPlainText(),
-                    dark=self.dark.isChecked(),level=self.level.currentText(),context=self.context_check.isChecked(),
+                    theme=self.theme.currentText(),dark=self.theme.currentText()=='Dark',
+                    level=self.level.currentText(),context=self.context_check.isChecked(),
                     allowed=self.allowed,ask_words=self.ask_words,
                     mild=sorted(self.mild),moderate=sorted(self.moderate),
                     output=self.outkind.currentText(),fast=self.fast.isChecked(),
@@ -439,25 +454,123 @@ class Window(QMainWindow):
         except OSError as exc:
             self.message.setText('Could not save settings: '+str(exc))
 
+    def flush_reviews(self):
+        self.save_timer.stop()
+        for t in list(self.dirty):
+            try:
+                decisions.save(t)
+            except OSError as error:
+                self.message.setText('Could not save the review. '+str(error))
+                self.review_saved.setText('Save failed')
+                return False
+            self.dirty.remove(t)
+        if self.current() and self.current().sig:
+            self.review_saved.setText('Review saved' if self.current().saved_rows else '')
+        return True
+
+    def changed(self,t):
+        t.revision += 1
+        if t.sig and t.words is not None:
+            self.dirty.add(t)
+            self.save_timer.start()
+            if t is self.current():
+                self.review_saved.setText('Saving…')
+        if t.output:
+            t.status = 'Edits changed'
+        self.show_track(t)
+
+    def load_decisions(self):
+        if self.timer.isActive():
+            self.rematch()
+        t = self.current()
+        if not t or not t.hits or self.busy:
+            return
+        name,_ = QFileDialog.getOpenFileName(self,'Load review decisions',str(t.path.parent),
+                                               'Hushcut maps (*.hushcut.json *.hushcut.recipe.json)')
+        if not name:
+            return
+        try:
+            rows,pad,method = load_map(Path(name),t)
+        except (ValueError,OSError) as exc:
+            QMessageBox.warning(self,'Cannot load map',str(exc))
+            return
+        if QMessageBox.question(self,'Restore review?',
+                f'Replace the decisions and times for {len(rows)} matches in this file? '
+                f'This also sets padding to {pad} ms and the copy method to {method} for the queue.')!=QMessageBox.Yes:
+            return
+        decisions.restore(t.hits,rows,explicit=True)
+        self.mode.setCurrentText(method)
+        self.pad.setValue(pad)
+        self.uncertain.setChecked(False)
+        self.changed(t)
+        self.review()
+        self.message.setText('Review restored. Check the output type before exporting.')
+
+    def scoped(self):
+        if len(self.tracks)>1 and self.scope.currentIndex()==1:
+            return [self.current()] if self.current() else []
+        return self.tracks
+
+    def needs_scan(self,t):
+        return (t.words is None or t.needs_analysis or
+                bool(t.model and t.model!=MODELS[self.model.currentText()]))
+
+    def export_key(self,t):
+        return (t.revision,t.sig,t.model,t.audio,self.outkind.currentText(),self.edit_method(),
+                self.pad.value(),self.dest.text(),self.fast.isChecked() if self.outkind.currentText()==COPY else None)
+
+    def export_plan(self):
+        active = self.scoped()
+        eligible = [t for t in active if t.hits and not self.needs_scan(t) and
+                    (self.outkind.currentText()!=COPY or any(h.enabled and not h.pending for h in t.hits))]
+        changed = [t for t in eligible if t.saved_export!=self.export_key(t)]
+        return changed or eligible, bool(eligible and not changed)
+
     def refresh(self):
         active = bool(self.tracks)
-        total = sum(sum(h.enabled for h in t.hits) for t in self.tracks)
+        scoped = self.scoped()
+        missing = sum(self.needs_scan(t) for t in scoped)
+        waiting = sum(h.pending for t in scoped for h in t.hits)
+        idle = not self.busy and not self.scans
+        self.scope.setVisible(len(self.tracks)>1 and not self.busy)
+        self.scope.setEnabled(idle)
         self.count.setText(f'QUEUE  /  {len(self.tracks)}')
         for w in (self.clear,self.remove):
             w.setEnabled(active and not self.busy)
         self.add.setEnabled(not self.busy)
         self.folder.setEnabled(not self.busy)
-        self.run_btn.setEnabled(active and not self.busy and not self.scans and bool(self.entries().strip()))
-        self.run_btn.setText('Analyze + export' if self.auto.isChecked() else 'Analyze queue')
-        recipe = self.outkind.currentText()==RECIPE
-        caption = {COPY:'Export edits',RECIPE:'Save recipes'}.get(self.outkind.currentText(),'Save maps')
-        count = sum(bool(t.hits) for t in self.tracks) if recipe else total
-        waiting = sum(h.pending for t in self.tracks for h in t.hits)
-        self.save_btn.setText(f'Review {waiting}' if waiting else (f'{caption} ({count})' if count else caption))
-        self.save_btn.setToolTip('Go to the next unresolved occurrence.' if waiting else '')
-        self.save_btn.setEnabled(bool(count or waiting) and not self.busy and not self.scans)
-        self.soundtrack.setEnabled(not self.busy and bool(self.current() and self.current().choices))
-        self.auto.setEnabled(not self.busy)
+        self.run_btn.setEnabled(bool(scoped) and idle and bool(self.entries().strip()))
+        self.run_btn.setVisible(not self.busy)
+        self.auto.setVisible(bool(missing or not active))
+        title = 'Analyze + export' if self.auto.isChecked() else 'Analyze'
+        self.run_btn.setText('Opening…' if self.scans else f'{title} ({missing})' if missing else
+                             'Refresh matches' if active else 'Analyze')
+        self.run_btn.setToolTip('Process only files that need analysis.' if missing or not active else
+                                 'Recheck timings and matches using the speech cache. Keeps your decisions.')
+        for btn,primary in ((self.run_btn,missing or not active),(self.save_btn,not missing and active)):
+            name = 'primary' if primary else ''
+            if btn.objectName()!=name:
+                btn.setObjectName(name)
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+        plan,repeat = self.export_plan()
+        total = sum(h.enabled and not h.pending for t in plan for h in t.hits)
+        copy = self.outkind.currentText()==COPY
+        caption = {COPY:'Export checked',RECIPE:'Save recipes'}.get(self.outkind.currentText(),'Save maps')
+        if repeat:
+            caption = 'Export again' if copy else 'Save again'
+        count = total if copy else len(plan)
+        self.save_btn.setText(f'Review {waiting}' if waiting and not missing else
+                              (f'{caption} ({count})' if count else caption))
+        self.save_btn.setToolTip('Analyze the remaining files first.' if missing else
+              'Go to the next unresolved occurrence.' if waiting else
+              'Check at least one match to export a clean copy.' if copy and not count else
+              f'{len(plan)} file(s), {total} checked edits. Only checked edits affect playback.')
+        self.save_btn.setVisible(not self.busy and active and not self.scans and not missing)
+        self.save_btn.setEnabled(bool(count or waiting) and idle and not missing)
+        self.soundtrack.setEnabled(idle and bool(self.current() and self.current().choices))
+        self.auto.setEnabled(idle)
+        self.model.setEnabled(idle)
         self.cancel.setVisible(self.busy)
         self.progress.setVisible(self.busy)
         self.findChild(QFrame,'options').setEnabled(not self.busy)
@@ -472,12 +585,15 @@ class Window(QMainWindow):
         self.decision.setVisible(bool(hit and hit.pending))
         self.reason.setText(hit.reason if hit and hit.pending else '')
         self.reveal.setVisible(bool(t and t.output))
+        self.load_btn.setVisible(bool(t and t.hits and t.sig))
+        self.load_btn.setEnabled(idle)
         if t:
             pending = sum(h.pending for h in t.hits)
             self.uncertain.setText(f'Review ({pending})')
             self.uncertain.setVisible(bool(pending or self.uncertain.isChecked()))
             n = sum(h.enabled for h in t.hits)
-            self.checked.setText(f'{n} of {len(t.hits)} selected')
+            self.checked.setText(f'{n} of {len(t.hits)} checked')
+        self.save_btn.setAccessibleDescription(self.save_btn.toolTip())
 
     def safe(self,text):
         return masked_text(text,self.profanity) if self.mask.isChecked() else text
@@ -531,6 +647,7 @@ class Window(QMainWindow):
             self.search.clear()
             self.search.blockSignals(False)
         ready = t and t.words is not None
+        self.review_saved.setText(('Saving…' if t in self.dirty else 'Review saved' if t.saved_rows else '') if t else '')
         found = bool(ready and t.hits)
         self.head.setText('REVIEW EDITS' if ready else 'WORKSPACE')
         self.file_labels(t)
@@ -545,8 +662,10 @@ class Window(QMainWindow):
             self.hint.setText('Add audiobooks, recordings or movies.')
         elif not ready:
             self.detail.setText('Source files stay unchanged.')
-            self.prompt.setText(t.status if self.busy or t.error else 'Ready to analyze')
-            self.hint.setText('Choose your word list and run the queue.' if not self.busy else
+            self.prompt.setText(t.status)
+            self.hint.setText('Check the error details below.' if t.error else
+                              'Checking for saved work…' if self.scans else
+                              'Choose your word list, then select Analyze.' if not self.busy else
                               'Processing locally. Long recordings save progress as they go.')
         else:
             m = t.meta
@@ -588,6 +707,8 @@ class Window(QMainWindow):
             for control,value in [(self.begin,h.start),(self.end,h.end)]:
                 control.blockSignals(True)
                 control.setMinimum(max(0,self.delay()))
+                duration = self.current().meta.get('duration')
+                control.setMaximum(max(h.end,duration)+self.delay() if duration else 9999999)
                 control.setValue(value+self.delay())
                 control.blockSignals(False)
             self.wave.load(self.current().path,h,self.current().audio,self.delay())
@@ -608,7 +729,9 @@ class Window(QMainWindow):
             hit.limits = (hit.limits[0] if abs(a0-hit.start)<.0005 else None,
                           hit.limits[1] if abs(b0-hit.end)<.0005 else None)
             hit.start,hit.end = a0,b0
+            self.changed(self.current())
             self.table.item(self.table.currentRow(),1).setText(a.stamp(self.begin.value()))
+            self.refresh()
             if hit.start<self.wave.start+.25 or hit.end>self.wave.end-.25:
                 self.wave.load(self.current().path,hit,self.current().audio,self.delay())
             self.paint_spans()
@@ -623,6 +746,7 @@ class Window(QMainWindow):
             return
         self.table.item(self.table.currentRow(),1).setText(a.stamp(h.start+self.delay()))
         self.select_hit()
+        self.changed(self.current())
         self.message.setText('Fitted to nearby pauses. Check Selection before exporting.')
 
     def reset_hit(self):
@@ -631,6 +755,7 @@ class Window(QMainWindow):
             h.start,h.end = h.original
             h.limits = (None,None)
             h.original = None
+            self.changed(self.current())
             self.table.item(self.table.currentRow(),1).setText(a.stamp(h.start+self.delay()))
             self.select_hit()
 
@@ -697,7 +822,7 @@ class Window(QMainWindow):
         t = self.current()
         if t.status=='Needs review' and not any(h.pending for h in t.hits):
             t.status = 'Ready to export'
-        self.show_track(t)
+        self.changed(t)
         if self.uncertain.isChecked():
             if any(h.pending for h in t.hits):
                 self.filter(self.search.text())
@@ -705,11 +830,13 @@ class Window(QMainWindow):
                 self.uncertain.setChecked(False)
         self.paint_spans()
         self.refresh()
+        if not any(h.pending for h in t.hits):
+            self.message.setText('Only checked rows are exported. Edited previews the selected row.')
 
     def next_review(self):
-        for i,t in enumerate(self.tracks):
+        for t in self.scoped():
             if any(h.pending for h in t.hits):
-                self.queue.setCurrentRow(i)
+                self.queue.setCurrentRow(self.tracks.index(t))
                 self.search.clear()
                 self.uncertain.setChecked(True)
                 self.filter('')
@@ -765,11 +892,13 @@ class Window(QMainWindow):
         if self.busy:
             return
         self.level_help()
+        self.flush_reviews()
         self.uncertain.setChecked(False)
         policy = self.policy()
         for t in self.tracks:
             if t.words is not None:
                 t.rematch(policy.entries(),policy)
+                t.revision += 1
                 t.status = f'{len(t.hits)} matches'
                 self.show_track(t)
         self.review()
@@ -901,20 +1030,29 @@ class Window(QMainWindow):
         t = self.current()
         if self.busy or not t or not 0<=n<len(t.choices) or n==t.audio:
             return
-        if any(not h.enabled or h.original for h in t.hits):
-            if QMessageBox.question(self,'Change audio track?',
-                    'Switching tracks clears manual edits for this file. Continue?')!=QMessageBox.Yes:
-                self.track_options(t)
-                return
+        if not self.flush_reviews():
+            self.track_options(t)
+            return
         t.audio = n
         t.history.clear()
+        t.saved_rows = {}
+        t.saved_export = None
         t.words,t.index,t.hits,t.meta = None,[],[],{}
         t.sig = t.error = ''
         t.output = None
         t.status = f'Track {n+1} selected'
         self.show_track(t)
         self.review()
-        self.message.setText('Analyze the queue to review this track.')
+        self.start_scan([t],True)
+
+    def start_scan(self,tracks,selected=False):
+        scan = MediaScan(tracks,MODELS[self.model.currentText()],selected)
+        self.scans.add(scan)
+        scan.result.connect(self.scanned)
+        scan.finished.connect(self.scan_finished)
+        self.message.setText('Checking for saved work…')
+        self.refresh()
+        scan.start()
 
     def scanned(self,t,result):
         if t not in self.tracks:
@@ -923,7 +1061,16 @@ class Window(QMainWindow):
             t.status,t.error = 'Failed',result
         else:
             t.audio,t.choices = result['audio'],result['tracks']
-            t.status = f'Track {t.audio+1} of {len(t.choices)}'
+            cached = result.pop('_review',None)
+            t.status = 'Resume analysis' if result.pop('_partial',False) else 'Ready to analyze'
+            t.meta = result
+            if cached:
+                t.needs_analysis = False
+                t.sig,t.words,t.index,t.saved_rows = cached
+                t.model,t.runtime = self.sender().model,'Cached'
+                policy = self.policy()
+                t.rematch(policy.entries(),policy)
+                t.status = 'Review restored' if t.saved_rows else f'Cached · {len(t.hits)} matches'
         self.show_track(t)
         if self.current() is t:
             self.review()
@@ -933,6 +1080,14 @@ class Window(QMainWindow):
         self.scans.discard(scan)
         scan.deleteLater()
         self.refresh()
+        if not self.scans:
+            cached = sum(t.words is not None for t in self.tracks)
+            count = len(self.tracks)-cached
+            if self.current() and self.current().words is None:
+                self.review()
+            self.message.setText('Use Current file to export a ready file now, or analyze the remaining files.' if count and cached else
+                                 f'{count} to analyze' if count else
+                                 'Review checked edits, then export.' if cached else 'Add files to start.')
         if self.closing and not self.scans:
             self.close()
 
@@ -973,7 +1128,7 @@ class Window(QMainWindow):
             return
         seen = {t.path for t in self.tracks}
         added = 0
-        movies = []
+        opening = []
         for raw in paths:
             p = Path(raw).resolve()
             try:
@@ -987,37 +1142,40 @@ class Window(QMainWindow):
                     item = QListWidgetItem()
                     item.setSizeHint(QSize(180,63))
                     track = Track(path)
-                    if path.suffix.lower() in a.MOVIES:
-                        movies.append(track)
-                        track.status = 'Reading tracks…'
+                    opening.append(track)
+                    track.status = 'Opening…'
                     self.tracks.append(track)
                     self.queue.addItem(item)
                     self.show_track(track)
                     added += 1
             except OSError as exc:
                 QMessageBox.warning(self,'Cannot open folder',str(exc))
-        if movies:
-            scan = MovieScan(movies)
-            self.scans.add(scan)
-            scan.result.connect(self.scanned)
-            scan.finished.connect(self.scan_finished)
-            scan.start()
+        if opening:
+            self.start_scan(opening)
         if self.queue.currentRow()<0 and self.tracks:
             self.queue.setCurrentRow(0)
         self.refresh()
-        self.message.setText(f'Added {added} file(s).' if added else 'No new supported files found.')
+        if not added:
+            self.message.setText('No new supported files found.')
 
     def clear_queue(self):
+        if not self.flush_reviews():
+            return
         self.tracks.clear()
+        self.scope.setCurrentIndex(0)
         self.queue.clear()
         self.review()
         self.message.setText('Add files to start.')
 
     def remove_selected(self):
+        if not self.flush_reviews():
+            return
         i = self.queue.currentRow()
         if i>=0:
             self.tracks.pop(i)
             self.queue.takeItem(i)
+            if len(self.tracks)<2:
+                self.scope.setCurrentIndex(0)
             self.review()
             self.message.setText(f'{len(self.tracks)} in queue.')
 
@@ -1026,14 +1184,20 @@ class Window(QMainWindow):
             return
         if self.timer.isActive():
             self.rematch()
-        if not analyze and self.next_review():
+        if not self.flush_reviews():
             return
+        scoped = self.scoped()
+        missing = [t for t in scoped if self.needs_scan(t)]
+        if analyze:
+            tracks = missing or scoped
+        else:
+            if missing or self.next_review():
+                return
+            tracks,_ = self.export_plan()
         opts = Settings(MODELS[self.model.currentText()],self.device.currentText(),
                         self.entries(),self.edit_method(),self.pad.value()/1000,
-                        self.dest.text(),self.auto.isChecked(),self.outkind.currentText(),self.fast.isChecked(),
+                        self.dest.text(),bool(analyze and missing and self.auto.isChecked()),self.outkind.currentText(),self.fast.isChecked(),
                         self.fit_custom.isChecked(),self.builtins,self.policy())
-        tracks = [t for t in self.tracks if analyze or any(h.enabled for h in t.hits)
-                  or (opts.output==RECIPE and t.hits)]
         if not tracks or not opts.entries.strip():
             return
         if ((not analyze or opts.automatic) and opts.output==COPY and opts.mode=='Cut'
@@ -1070,15 +1234,21 @@ class Window(QMainWindow):
         else:
             self.fractions[t] = 1
             if kind=='ready':
+                if t.hits!=data[3]:
+                    t.revision += 1
                 if (t.sig,t.model)!=(data[4],data[5]):
                     t.history.clear()
-                t.meta,t.words,t.index,t.hits,t.sig,t.model,t.runtime = data
+                    t.output = t.saved_export = None
+                t.meta,t.words,t.index,t.hits,t.sig,t.model,t.runtime,t.saved_rows = data
+                t.needs_analysis = False
+                self.dirty.add(t)
                 t.status = f'{len(t.hits)} matches'
                 if doing_both:
                     self.fractions[t] = .6
             if kind=='saved':
                 self.saved += 1
                 t.output = data
+                t.saved_export = self.export_key(t)
                 t.status = ('Saved  ·  '+str(sum(h.enabled for h in t.hits))+' edits'
                             if self.worker.opts.output==COPY else self.worker.opts.output+' saved')
                 if self.worker.opts.output in (MUTE,SKIP) and data.name!=t.path.stem+'.hushcut.srt':
@@ -1089,13 +1259,15 @@ class Window(QMainWindow):
             if kind=='skip':
                 self.skipped += 1
                 t.status = 'Skipped  ·  no edits'
-            if kind=='error':
+            if kind in ('analysis_error','error'):
+                if kind=='analysis_error' or 'changed on disk' in data:
+                    t.needs_analysis = True
                 self.failed += 1
                 t.status = 'Failed'
                 t.error = data
             if kind=='cancel':
                 t.status = 'Canceled'
-            if t is self.current():
+            if t is self.current() and kind in ('ready','analysis_error','error','cancel'):
                 self.review()
         self.show_track(t)
         if t is self.current() and t.words is None:
@@ -1112,25 +1284,27 @@ class Window(QMainWindow):
 
     def finished(self):
         self.busy = False
+        self.auto.setChecked(False)
         elapsed = time.monotonic()-self.started
         msg = []
         if self.worker.stop.is_set():
             msg.append('Canceled')
         if self.worker.analyze:
-            msg.append(f'{sum(len(t.hits) for t in self.tracks if not t.error)} matches')
+            msg.append(f'{sum(len(t.hits) for t in self.worker.tracks if not t.error)} matches')
         if self.saved:
             msg.append(f'{self.saved} saved')
         if self.skipped:
             msg.append(f'{self.skipped} skipped')
         if self.failed:
             msg.append(f'{self.failed} failed')
-        waiting = sum(h.pending for t in self.tracks for h in t.hits)
+        waiting = sum(h.pending for t in self.scoped() for h in t.hits)
         if waiting:
             msg.append(f'{waiting} to review')
         msg.append(f'{elapsed:.1f} s')
         self.message.setText('   •   '.join(msg))
         if self.numbered_maps:
-            self.message.setText('   •   '.join(msg)+'   •   Check numbered EDL filenames.')
+            self.message.setText('   •   '.join(msg)+'   •   New map numbered. Players may use the older EDL.')
+        self.flush_reviews()
         self.refresh()
         if self.closing:
             self.close()
@@ -1147,6 +1321,12 @@ class Window(QMainWindow):
             self.cancel_work()
             event.ignore()
             return
+        if not self.flush_reviews():
+            if QMessageBox.question(self,'Unsaved review','The review could not be saved. Close anyway?',
+                                    QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
+                self.closing = False
+                event.ignore()
+                return
         self.persist()
         self.wave.close_player()
         event.accept()
@@ -1156,7 +1336,7 @@ def application():
     app.setApplicationVersion(VERSION)
     app.setStyle('Fusion')
     QDir.addSearchPath('art',str(HERE))
-    set_theme(False)
+    set_theme('Harbor')
     return app
 
 if __name__=='__main__':

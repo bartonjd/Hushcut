@@ -4,7 +4,7 @@ A Windows desktop editor for unprotected M4B, M4A, MP3, AAC and OGG recordings a
 
 ## Windows x64 beta
 
-1. Copy **Hushcut-v1.0.0b4-windows-x64.exe** to a Windows x64 computer. It includes Python, Qt, the speech engine, FFmpeg and ffprobe. There is no installer. The EXE is unsigned.
+1. Copy **Hushcut-v1.0.0b5-windows-x64.exe** to a Windows x64 computer. It includes Python, Qt, the speech engine, FFmpeg and ffprobe. There is no installer. The EXE is unsigned.
 2. Double-click the EXE. Allow a few seconds for the app to unpack its tools in your Windows temporary folder.
 3. Choose **Auto** or **CPU**. The first analysis needs internet access to download the selected speech model if missing. Later runs reuse it. No separate software installation is required for CPU mode.
 
@@ -14,15 +14,23 @@ For GPU acceleration, use a compatible NVIDIA driver with CUDA 12 cuBLAS and cuD
 
 1. Drop files into the window or choose **Folder** for a single directory. Folder import skips existing Hushcut copies and does not descend into subfolders.
 2. Review **Profanity filter → Edit list**. The starter list includes strong language and some words with innocent uses. Change it to suit the audience. For custom terms alone, turn off the filter. Type one word or phrase per line, or append a UTF-8 text file with **Import .txt**.
-3. For movies, check the **Audio track** for each file. Start with **Small · English**, **Auto**, **Clean copy**, **Mute** and **150 ms** padding per side. Click **Analyze queue**. The queue shows which files are ready. Recognition can miss words, invent words or place boundaries early or late.
+3. For movies, check the **Audio track** for each file. Start with **Small · English**, **Auto**, **Clean copy**, **Mute** and **150 ms** padding per side. Select **Analyze** for new or incomplete files. If Hushcut has a complete transcript for the current model and track, the review opens automatically. Recognition can miss words, invent words or place boundaries early or late.
 4. Select a file and a row. **Original** plays the source passage with your optional volume reduction. **Edited** previews the selected row even if unchecked, along with nearby checked edits. The orange regions show the preview. Checkboxes control what gets exported. These short mono previews are for checking timing. The export uses the source channel count. Change **Start** and **End** in seconds or uncheck false positives. Search and use **All** or **None** to change visible rows only.
-5. Click **Export edits** to render all enabled matches across the queue. For unattended batches, check **Export after analysis** before starting. This option resets when the app reopens. Files without enabled matches are skipped. Sources and previous exports stay in place. New names end in “ - clean”, “ - clean (2)” and so on.
+5. Click **Review** if prompted, resolve the remaining decisions, then click **Export checked** to render a clean copy. The number on that button counts checked edits. Files with no checked edits are skipped for clean copies. For unattended batches, check **Export newly analyzed files** before starting. This applies once, only to files processed by Analyze. Sources and previous exports stay in place. New names end in “ - clean”, “ - clean (2)” and so on.
 
-Use **…** in Output for another destination. **Reset folder** returns to saving beside each source. **Show output** selects the last copy in Explorer. A new export is required after editing settings or matches.
+Use **…** in Output for another destination. **Reset folder** returns to saving beside each source. **Last output** selects the last copy in Explorer. A new export is required after editing settings or matches.
+
+## Continuing a review
+
+- Reopen the same file with the same model and track. Hushcut saves checkbox decisions and adjusted times locally, including when you remove a file from the queue or close the window. A saved review follows each occurrence through searches and word list changes. Turning off a term removes its edits from the active review.
+- Use **Refresh matches** to refit new custom words or recheck matches against a completed transcript. Saved timing adjustments stay in place. **Resume analysis** indicates an incomplete transcript. Click **Analyze** to continue.
+- In a mixed queue, choose **Current file** to export a ready recording without waiting for others. **All files** analyzes only recordings that need it. After analysis, export covers ready files with new or changed edits or settings. If every eligible file was already exported in this queue, the button explicitly offers to save again.
+- For a portable backup, save a map or recipe. Choose **Load map** above the waveform and open the JSON file to restore the checkboxes and edit times. Confirm the queue-wide padding and method, then check **Save as**. A skip action sets the copy method to Cut. For a movie, use a Skip map or switch the copy method to Mute or Beep.
+- Use the same recording, audio track, model and set of matching occurrences. Hushcut checks a sample fingerprint and match positions before loading. Old beta transcripts still open, but earlier versions did not save recoverable occurrence data for this feature.
 
 ## Choosing language settings
 
-Use **Dark mode** at the bottom of the queue to switch themes. Changes apply immediately. Hushcut saves preferences on analysis, export and normal exit.
+Use the **Theme** dropdown under the Hushcut logo to choose Light, Dark or Harbor. Harbor is the original teal theme and the default. Changes apply immediately. Hushcut saves preferences on analysis, export and normal exit.
 
 | Profanity filter | Words selected by default |
 |---|---|
@@ -38,7 +46,7 @@ Start with **Balanced** if you want to keep milder expressions. **Edit list** sh
 1. Click **Review** next to the search box to isolate flagged rows, or use the footer review count to jump to a file that needs attention.
 2. Listen with **Original**, **Selection** or **Edited**. The orange preview shows what would happen if you edited the current uncertain word.
 3. Choose **Keep** for this occurrence or **Edit** to apply the chosen method. **Keep** protects that span from neighboring padding. To decide in bulk, **All** edits every visible row and **None** keeps every visible row. The normal checkbox can change a decision later.
-4. Automatic export holds any file with unanswered prompts and continues with other files. After review, export the held files. Remove already exported files from the queue first to avoid creating extra copies. Changing levels reuses the transcript and retains decisions for the same occurrences in this session.
+4. Automatic export holds any file with unanswered prompts and continues with other files. After review, export the held files. Already exported, unchanged files are skipped while other files still need export.
 
 ## Choosing an export
 
@@ -51,13 +59,13 @@ Start with **Balanced** if you want to keep milder expressions. **Edit list** sh
 
 **Fast encoding** is on by default. Windows Media Foundation handles eligible 44.1 or 48 kHz mono and stereo AAC exports. An unavailable Windows encoder falls back to FFmpeg AAC. Other AAC sources, MP3, Opus and some surround formats use faster encoder settings where available. Fast mode can change quality and file size. Uncheck it to use the original encoder settings and two parallel renders. Recognition's Processor setting is separate. NVIDIA documents [NVENC video codecs](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvenc-application-note/index.html). This app uses the GPU for recognition and copies movie video directly.
 
-**Edit recipe** saves a portable, versioned file. Choose the method and click **Save recipes**. Cut becomes a playback skip. Mute and Beep retain the original duration. Even a file with every match kept can save a recipe. The [recipe format](RECIPE.md) describes how to interpret decisions and final intervals. This beta exports recipes. A recipe player and project import are future work.
+**Edit recipe** saves a portable, versioned file. Choose the method and click **Save recipes**. Cut becomes a playback skip. Mute and Beep retain the original duration. Even a file with every match kept can save a recipe. The [recipe format](RECIPE.md) describes how to interpret decisions and final intervals. Use **Load map** to restore a recipe. Standalone recipe playback is planned.
 
 **Timing maps** avoid media rendering entirely. Choose Skip map or Mute map and click **Save maps**. The queue uses the same checked rows, manual adjustments, overlap merging and padding as a clean copy. Times are measured in the original recording, including the chosen movie track's start delay. The Edited button auditions the selected action in the short audio preview. The source stays untouched.
 
 - **Film.edl** gives [Kodi's video player](https://kodi.wiki/view/Edit_decision_list) cut or mute instructions. Use the same base name as the original movie, in the same folder. Select the audio language you analyzed. A player's seek accuracy and EDL support affect playback. Check the first edits on your player.
 - **Film.hushcut.srt** displays SKIP or MUTE cues. An ordinary subtitle player only displays this text. It does not apply the edits.
-- **Film.hushcut.json** records the original file name, local signature, duration, one-based track number and millisecond action intervals. No matching words or transcript are included.
+- **Film.hushcut.json** records the original file name, local signature, duration, one-based track number and millisecond action intervals. It also stores all checked and unchecked occurrences and adjusted times. No matching words or transcript are included. With all rows unchecked, the SRT and EDL are empty and the JSON retains your choices.
 
 Existing files are preserved. If any file in a set already exists, all three new names receive the same number. A player looking for Film.edl will continue using the earlier version until you move it aside and give the preferred file the exact matching name. Use Clean copy for audio players without EDL support.
 
@@ -75,7 +83,7 @@ The **Review** settings on the right are saved between sessions. They apply to t
 
 - **Mask profanity with asterisks** is on by default. It covers Match, Context, result tooltips and source file names. Turn it off to reveal the words without changing the selected row or search. Text you type into search and the editable lists remains readable. The underlying transcript cache contains the original words.
 - **Quieter profanity in Original** is off by default. Turn it on to lower detected profanity by 18 dB during Original and Selection playback. This setting has no effect on Edited playback or exports. Speech recognition and word boundaries are imperfect, so some language may still be audible.
-- **Fit custom words on analysis** is on by default. When you choose **Analyze queue**, Hushcut looks for nearby pauses around custom matches and limits padding to those gaps. It also works with cached transcripts. This step skips profanity-list overlaps, raw AAC and edits you already adjusted. Where no clear boundary is available, check the recognition timing manually.
+- **Fit custom words on analysis** is on by default. When you choose **Analyze** or **Refresh matches**, Hushcut looks for nearby pauses around custom matches and limits padding to those gaps. It also works with cached transcripts. This step skips profanity-list overlaps, raw AAC and edits you already adjusted. Where no clear boundary is available, check the recognition timing manually.
 - **Selection** plays just the current row's edit, including its effective padding, even if the row is unchecked. Hover for the time range. **Edited** lets you hear how the remaining words flow together.
 - Use **Fit** on a single row after changing the list or to fit a raw AAC excerpt. **Fitted** means at least one edge was adjusted to a pause. **Reset** restores the recognition times and ordinary padding. Manually changing an edge restores ordinary padding on that side. Connected speech, breaths and background sound can confuse gap detection. Check short words by ear.
 - Hover over a review row and hold **Alt** to see the first and last letters of each masked word in Match and Context. Words with three letters or fewer show only their first letter. For example, `red apple` appears as `r** a***e` when both words are masked. Each word in a phrase is treated separately.
@@ -98,7 +106,7 @@ The **Review** settings on the right are saved between sessions. They apply to t
 
 Matching is case-insensitive and uses whole tokens. “ass” does not match “class”. Hyphens separate tokens. Straight and curly apostrophes are equivalent. Add inflections, contractions and likely alternate spellings explicitly. Phrases can cross a transcription checkpoint, with a maximum gap of one second between words. The longest phrase at a given start wins. Exact token matching works best for languages that separate words with spaces.
 
-**Review limits.** Listen to a representative section before processing a series. Music, overlapping speakers, names, low volume, accents and rapid speech can reduce recall. Only recognized words can be flagged. Review a missed word by trying another model or adding the spelling you heard the model use. The checked regions silence, replace or cut everything in those time spans, including music. Changing the list rematches transcripts automatically. Word lists and output preferences persist. Manual adjustments and checkboxes are session-only. Decisions are tied to transcript positions and reset when changing audio tracks or recognition models.
+**Review limits.** Listen to a representative section before processing a series. Music, overlapping speakers, names, low volume, accents and rapid speech can reduce recall. Only recognized words can be flagged. Review a missed word by trying another model or adding the spelling you heard the model use. The checked regions silence, replace or cut everything in those time spans, including music. Changing the list rematches transcripts automatically. Word lists and output preferences persist. Manual adjustments and checkbox decisions are stored separately for each audio track and model.
 
 ## Installation and maintenance
 
@@ -107,7 +115,7 @@ Matching is case-insensitive and uses whole tokens. “ass” does not match “
 The program does not upload recordings. An internet connection is needed to install missing packages and download new recognition models. Subsequent analysis can use local models. The optional models use the Hugging Face cache.
 
 - `%USERPROFILE%\.cache\hushcut\settings.json` stores the word lists and preferences.
-- `%USERPROFILE%\.cache\hushcut\transcripts` contains readable, unredacted word timings. Delete that folder while the app is closed to remove transcripts and force reanalysis. Keep it to resume interrupted jobs. Short audition WAVs use a temporary directory removed on normal close.
+- `%USERPROFILE%\.cache\hushcut\transcripts` contains readable, unredacted word timings and local review decisions. Save a JSON backup before deleting that folder. Deleting it while the app is closed clears all reviews and forces reanalysis. Keep it to resume interrupted jobs. Short audition WAVs use a temporary directory removed on normal close.
 - A previously installed model in `%USERPROFILE%\.cache\hushcut\models\small.en` takes priority over the Hugging Face cache. The source launcher keeps its Python environment in `venv` under the same Hushcut cache root. The latest launch log is `last-run.log`.
 - Cancellation takes effect between recognition operations or export blocks. An active model download or initialization may have to finish first. Source changes detected before export require another analysis.
 
@@ -120,7 +128,7 @@ py -3.12 -m venv .build-env
 .\.build-env\Scripts\python.exe -m pip install -r requirements-build.txt
 .\.build-env\Scripts\python.exe -B -m unittest -v
 .\.build-env\Scripts\python.exe -B build_windows.py
-Start-Process .\dist\Hushcut-v1.0.0b4-windows-x64.exe -ArgumentList '--self-test' -Wait
+Start-Process .\dist\Hushcut-v1.0.0b5-windows-x64.exe -ArgumentList '--self-test' -Wait
 Get-Content .\hushcut-self-test.log
 ```
 

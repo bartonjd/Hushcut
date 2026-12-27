@@ -71,6 +71,29 @@ def chunks(path, offset, audio=0, delay=0):
             buf = buf[-OVERLAP*2*RATE*2:]
             start = offset-OVERLAP
 
+def cache_folder(sig,model,audio,cache=None):
+    return (CACHE if cache is None else cache)/(sig+'-'+model+'-v4'+(f'-audio{audio}' if audio else ''))
+
+def cached_words(folder,meta,cancelled):
+    """Read the same checkpoints for passive reopening and for recognition resume."""
+    words = []
+    offset = 0
+    while True:
+        if cancelled():
+            raise Cancelled()
+        try:
+            part = json.loads((folder/f'{offset}.json').read_text(encoding='utf8'))
+            if not isinstance(part,dict) or not isinstance(part.get('words'),list) or 'last' not in part:
+                break
+        except (OSError,ValueError):
+            break
+        words.extend(part['words'])
+        if part['last']:
+            meta['duration'] = part.get('duration',meta['duration'])
+            return words,None
+        offset += CHUNK
+    return words,offset
+
 class Recognizer:
     def __init__(self):
         self.key = None
@@ -136,28 +159,16 @@ class Recognizer:
                     words.append((w.word.strip(),float(w.start),float(w.end)))
         return words
 
-    def analyze(self, path, meta, model, device, stop, report, cache=CACHE):
+    def analyze(self, path, meta, model, device, stop, report, cache=None):
         check(stop)
         sig = signature(path)
         audio = meta.get('audio',0)
-        folder = cache/(sig+'-'+model+'-v4'+(f'-audio{audio}' if audio else ''))
-        words = []
-        offset = 0
+        folder = cache_folder(sig,model,audio,cache)
         started = time.monotonic()
-        while True:
-            check(stop)
-            try:
-                part = json.loads((folder/f'{offset}.json').read_text(encoding='utf8'))
-                if not isinstance(part['words'],list) or 'last' not in part:
-                    break
-            except (OSError,ValueError,KeyError,TypeError):
-                break
-            words.extend(part['words'])
-            if part['last']:
-                meta['duration'] = part.get('duration',meta['duration'])
-                report('Cached',1)
-                return words,'Cached',sig
-            offset += CHUNK
+        words,offset = cached_words(folder,meta,stop.is_set)
+        if offset is None:
+            report('Cached',1)
+            return words,'Cached',sig
         first = offset
         duration = meta['duration']
         percent = lambda t: min(.99,t/max(1,duration)) if duration else 0

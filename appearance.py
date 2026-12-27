@@ -1,7 +1,57 @@
 """Application palette and dark surface overrides for Fusion widgets."""
 from pathlib import Path
-from PySide6.QtGui import QColor,QPalette
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QColor,QPalette,QPainter,QPixmap,QIcon
+from PySide6.QtCore import Qt,QSize
+from PySide6.QtWidgets import QApplication,QComboBox
+
+class ThemePicker(QComboBox):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('themes')
+        self.setAccessibleName('Theme')
+        self.setToolTip('Choose Light, Dark or Harbor')
+        self.setIconSize(QSize(22,18))
+        self.setFixedWidth(130)
+        for name,base,accent in [('Light','#ffffff','#557fea'),('Dark','#121c26','#99acd7'),
+                                 ('Harbor','#123644','#59dfbf')]:
+            swatch = QPixmap(44,36)
+            swatch.setDevicePixelRatio(2)
+            swatch.fill(Qt.transparent)
+            p = QPainter(swatch)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QColor('#8da8b9'))
+            p.setBrush(QColor(base))
+            p.drawEllipse(1,1,15,15)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(accent))
+            p.drawEllipse(9,5,11,11)
+            p.end()
+            self.addItem(QIcon(swatch),name)
+
+    def wheelEvent(self,event):
+        event.ignore()
+
+LIGHT = """
+QMainWindow,QDialog,#workspace {background:#f8faff;}
+QFrame#queue {background:#eaf0fa;border-right:1px solid #d4deed;}
+#queue QLabel,#queue QLabel#section {color:#516784;}
+#queue QLabel#brand {color:#152b4b;}
+#queue QListWidget::item {color:#213b5e;}
+#queue QListWidget::item:selected {background:#cddff9;color:#152b4b;}
+#queue QPushButton {background:white;color:#26405e;border-color:#c9d7ea;}
+#queue QPushButton:hover {background:#e0ebfd;}
+#queue QPushButton:disabled,#queue QPushButton#link:disabled {color:#8698ad;}
+#queue QPushButton#link {color:#355a90;background:transparent;}
+#queue QPushButton#add,QPushButton#primary {background:#315fc4;color:white;border-color:#315fc4;}
+#queue QPushButton#add:hover,QPushButton#primary:hover {background:#264d9f;}
+#queue QPushButton#add:disabled,QPushButton#primary:disabled {background:#dbe3f1;color:#697e99;border-color:#dbe3f1;}
+QPushButton#link,QLabel#teal {color:#2859b5;}
+QPushButton#link:hover {background:#dfebfe;}
+QTableWidget {selection-background-color:#dceaff;selection-color:#203955;}
+QHeaderView::section {background:#edf2fb;color:#435f85;}
+QCheckBox::indicator:checked,QTableWidget::indicator:checked {background-color:#315fc4;border-color:#315fc4;}
+QProgressBar::chunk {background:#315fc4;}
+"""
 
 DARK = """
 * { color:#e4edf1; }
@@ -40,10 +90,12 @@ COMMON = """
 QTableWidget::indicator:indeterminate {background:#ecad4d;border:1px solid #c4872d;image:url(pending.svg);}
 QFrame#decision {background:%s;border:1px solid %s;border-radius:8px;}
 QFrame#decision QLabel {color:%s;font-size:13px;}
-#queue QCheckBox {color:#daebef;}
+#queue QComboBox#themes {border-radius:14px;padding:4px 8px;font-weight:600;font-size:13px;}
+#queue QComboBox#themes QAbstractItemView::item {min-height:30px;padding:3px;}
 """
 
-def set_theme(dark):
+def set_theme(name):
+    dark = name=='Dark'
     app = QApplication.instance()
     palette = app.style().standardPalette()
     for role,light,night in (
@@ -56,4 +108,11 @@ def set_theme(dark):
     app.setPalette(palette)
     style = Path(__file__).with_name('theme.qss').read_text(encoding='utf8')
     banner = ('#3d3322','#745a30','#ffdc9c') if dark else ('#fff6df','#ead4a0','#674715')
-    app.setStyleSheet((style+(DARK if dark else '')+COMMON%banner).replace('url(','url(art:'))
+    style += {'Dark':DARK,'Light':LIGHT}.get(name,'')
+    if name!='Light':
+        style += """
+        #queue QComboBox#themes {background:#203c49;color:#eaf8fb;border-color:#476673;}
+        #queue QComboBox#themes:hover {border-color:#60cfb2;}
+        #queue QComboBox#themes::down-arrow {image:url(down_dark.svg);}
+        """
+    app.setStyleSheet((style+COMMON%banner).replace('url(','url(art:'))

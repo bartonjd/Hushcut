@@ -105,7 +105,7 @@ class FilterTests(unittest.TestCase):
                 patch.object(ui.Waveform,'load'),patch.object(ui.Waveform,'stop'):
             w = ui.Window()
             try:
-                w.dark.setChecked(True)
+                w.theme.setCurrentText('Dark')
                 w.level.setCurrentText('Balanced')
                 w.custom.setPlainText('tea')
                 w.outkind.setCurrentText(RECIPE)
@@ -129,10 +129,10 @@ class FilterTests(unittest.TestCase):
                 w.close()
             again = ui.Window()
             try:
-                self.assertTrue(again.dark.isChecked())
+                self.assertEqual(again.theme.currentText(),'Dark')
                 self.assertEqual(again.level.currentText(),'Balanced')
                 self.assertEqual(again.outkind.currentText(),RECIPE)
-                again.dark.setChecked(False)
+                again.theme.setCurrentText('Light')
                 self.assertGreater(app.palette().base().color().lightness(),128)
             finally:
                 again.close()

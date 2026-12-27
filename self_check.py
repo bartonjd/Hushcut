@@ -15,12 +15,13 @@ def run(app,window,arguments):
     app.processEvents()
     assert not window.grab().isNull() and window.styleSheet() + app.styleSheet()
     print('Hushcut',app.applicationVersion(),'interface OK')
-    original_theme = window.dark.isChecked()
-    window.dark.setChecked(True)
-    app.processEvents()
-    assert app.palette().base().color().lightness()<128
-    window.dark.setChecked(original_theme)
-    print('Dark mode OK')
+    original_theme = window.theme.currentText()
+    for name in ('Light','Dark','Harbor'):
+        window.theme.setCurrentText(name)
+        app.processEvents()
+        assert (app.palette().base().color().lightness()<128)==(name=='Dark')
+    window.theme.setCurrentText(original_theme)
+    print('Light, Dark and Harbor themes OK')
     for tool in (FF[0],PROBE):
         result = subprocess.run([tool,'-version'],capture_output=True,check=True,creationflags=QUIET)
         print(result.stdout.decode(errors='replace').splitlines()[0])
