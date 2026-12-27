@@ -1,14 +1,16 @@
 """Write original-clock playback cues. No transcript or flagged words are stored."""
 from pathlib import Path
 import json
+import hashlib
 import os
 import tempfile
-from audio_engine import check,stamp
+from audio_engine import check,stamp,interval,regions
 
 COPY = 'Clean copy'
 SKIP = 'Skip map'
 MUTE = 'Mute map'
-OUTPUTS = (COPY,SKIP,MUTE)
+RECIPE = 'Edit recipe'
+OUTPUTS = (COPY,RECIPE,SKIP,MUTE)
 
 def srt_time(ms):
     return f'{stamp(ms//1000)},{ms%1000:03}'
@@ -46,6 +48,49 @@ def write_map(path,meta,spans,kind,folder,stop,sig):
                   for i,(a,b) in enumerate(intervals,1))
     edl = ''.join(f'{a/1000:.3f} {b/1000:.3f} {code}\n' for a,b in intervals)
     files = {'.hushcut.srt':srt,'.hushcut.json':json.dumps(data,indent=2,ensure_ascii=False),'.edl':edl}
+    return save_files(path,folder,files,stop)
+
+def media_id(path):
+    """Portable change detector using 3 samples, independent of path and timestamps."""
+    size = path.stat().st_size
+    digest = hashlib.sha256(str(size).encode('ascii'))
+    with path.open('rb') as f:
+        for pos in (0,size//2,max(0,size-65536)):
+            f.seek(pos)
+            digest.update(f.read(65536))
+    return digest.hexdigest()
+
+def write_recipe(path,meta,hits,mode,pad,folder,stop):
+    check(stop)
+    if any(h.pending for h in hits):
+        raise ValueError('Review uncertain matches before saving a recipe.')
+    action = {'Mute':'mute','Beep':'beep','Cut':'skip'}[mode]
+    offset = meta.get('offset',0)
+    duration = (meta.get('length') if meta.get('movie') else None) or meta['duration']
+    def clock(t):
+        return round(min(duration,max(0,t+offset))*1000)
+    def cue(a,b):
+        return dict(start_ms=a,end_ms=b,action=action)
+    events = []
+    for h in hits:
+        check(stop)
+        left,right = interval(h,pad)
+        events.append(dict(enabled=h.enabled,category=h.category,reviewed=h.decided,
+                           start_ms=clock(h.start),end_ms=clock(h.end),
+                           padded_start_ms=clock(left),padded_end_ms=clock(right)))
+    # For playback, use the final union rather than applying overlapping edits twice.
+    playback = [cue(max(0,a),min(b,round(duration*1000)))
+                for a,b in cues(meta,regions(hits,pad)) if a<round(duration*1000)]
+    data = dict(format='hushcut.recipe',version=1,timebase='original_media_ms',
+                source=dict(sample_sha256=media_id(path),size_bytes=path.stat().st_size,
+                            duration_ms=round(duration*1000),audio_track=meta.get('audio',0)+1,
+                            audio_offset_ms=round(offset*1000)),
+                action=action,padding_ms=round(pad*1000),edits=events,intervals=playback)
+    if action=='beep':
+        data['tone_hz'] = 880
+    return save_files(path,folder,{'.hushcut.recipe.json':json.dumps(data,indent=2)+'\n'},stop)
+
+def save_files(path,folder,files,stop):
     dest = Path(folder) if folder else path.parent
     dest.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.hushcut-',dir=dest) as tmp:
@@ -68,7 +113,7 @@ def write_map(path,meta,spans,kind,folder,stop,sig):
                     else:
                         os.link(source,target)
                     made.append((target,source))
-                return targets['.hushcut.srt']
+                return next(iter(targets.values()))
             except Exception as exc:
                 for target,source in made:
                     if os.name=='nt':

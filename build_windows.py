@@ -82,7 +82,8 @@ def build():
             args.extend(['--add-data',str(bundled_ca)+os.pathsep+'.'])
         for tool in ('ffmpeg.exe','ffprobe.exe'):
             args.extend(['--add-data',str(root/tool)+os.pathsep+'media'])
-        for f in (src/'theme.qss',src/'check.svg',src/'up.svg',src/'down.svg',notices):
+        for f in (src/'theme.qss',src/'check.svg',src/'up.svg',src/'down.svg',src/'pending.svg',
+                  src/'up_dark.svg',src/'down_dark.svg',notices):
             args.extend(['--add-data',str(f)+os.pathsep+'.'])
         subprocess.run(args+[str(src/'start.pyw')],cwd=src,check=True)
         (dest/'THIRD-PARTY-NOTICES.txt').write_bytes(notices.read_bytes())

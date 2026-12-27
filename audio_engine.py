@@ -107,6 +107,17 @@ class Hit:
     source: tuple | None = None
     # A fitted edge can use only the padding inside its detected quiet gap.
     limits: tuple = (None,None)
+    category: str = 'custom'
+    reason: str = ''
+    decided: bool = False
+
+    @property
+    def pending(self):
+        return bool(self.reason) and not self.decided
+
+    def decide(self,enabled):
+        self.enabled = enabled
+        self.decided = True
 
 def tokens(s):
     s = unicodedata.normalize('NFKC',s).casefold().replace('’',"'")
@@ -163,14 +174,33 @@ def interval(hit,pad):
             min(hit.end+pad,right) if right is not None else hit.end+pad)
 
 def regions(hits, pad):
-    spans = sorted(interval(h,pad) for h in hits if h.enabled)
+    spans = sorted(interval(h,pad) for h in hits if h.enabled and not h.pending)
     merged = []
     for a,b in spans:
         if merged and a <= merged[-1][1]:
             merged[-1] = (merged[-1][0],max(b,merged[-1][1]))
         else:
             merged.append((a,b))
-    return merged
+    # An explicit Keep takes precedence even over a neighboring edit's padding.
+    protected = sorted((h.start,h.end) for h in hits if h.decided and not h.enabled)
+    if not protected:
+        return merged
+    result = []
+    i = 0
+    for a,b in merged:
+        while i<len(protected) and protected[i][1]<=a:
+            i += 1
+        while i<len(protected) and protected[i][0]<b:
+            left,right = protected[i]
+            if left>a:
+                result.append((a,left))
+            a = max(a,right)
+            if a>=b:
+                break
+            i += 1
+        if a<b:
+            result.append((a,b))
+    return result
 
 def probe(path, audio=0):
     if path.suffix.lower() not in SUPPORTED:

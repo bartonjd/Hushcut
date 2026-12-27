@@ -4,7 +4,7 @@ A Windows desktop editor for unprotected M4B, M4A, MP3, AAC and OGG recordings a
 
 ## Windows x64 beta
 
-1. Download **Hushcut-v1.0.0b2-windows-x64.exe** from the [beta release](https://github.com/bartonjd/Hushcut/releases/tag/v1.0.0b2). Copy that one file to a Windows x64 computer. It includes Python, Qt, the speech engine, FFmpeg and ffprobe. There is no installer. The EXE is unsigned.
+1. Copy **Hushcut-v1.0.0b3-windows-x64.exe** to a Windows x64 computer. It includes Python, Qt, the speech engine, FFmpeg and ffprobe. There is no installer. The EXE is unsigned.
 2. Double-click the EXE. Allow a few seconds for the app to unpack its tools in your Windows temporary folder.
 3. Choose **Auto** or **CPU**. The first analysis needs internet access to download the selected speech model if missing. Later runs reuse it. No separate software installation is required for CPU mode.
 
@@ -20,15 +20,38 @@ For GPU acceleration, use a compatible NVIDIA driver with CUDA 12 cuBLAS and cuD
 
 Use **…** in Output for another destination. **Reset folder** returns to saving beside each source. **Show output** selects the last copy in Explorer. A new export is required after editing settings or matches.
 
+## Choosing language settings
+
+Use **Dark mode** at the bottom of the queue to switch themes. Changes apply immediately. Hushcut saves preferences on analysis, export and normal exit.
+
+| Profanity filter | Words selected by default |
+|---|---|
+| Full list | Mild, moderate and strong groups |
+| Balanced | Moderate and strong groups |
+| Strong only | Strong group |
+| Off | Custom words only |
+
+Start with **Balanced** if you want to keep milder expressions. **Edit list** shows exactly which group each term belongs to. Move an entry by cutting and pasting the line between groups. New terms from previous versions that have no assigned group start in Strong. **Always allow** excludes exact entries at every level. Longer phrases are separate entries. **Review every use** requests a decision for each occurrence of an active term. Custom words remain active at every level and override exclusions. Masking and quieter previews still use the full profanity list.
+
+**Review ambiguous uses** is on by default. Local rules check for cues such as family relationships, animal names or references to the afterlife. Both singular and plural forms of the term for a child born outside marriage always receive a prompt when active. The explanation changes when nearby words suggest a literal use. The rules can miss a literal use or flag a real insult. For any term that needs closer attention, use **Review every use**.
+
+1. Click **Review** next to the search box to isolate flagged rows, or use the footer review count to jump to a file that needs attention.
+2. Listen with **Original**, **Selection** or **Edited**. The orange preview shows what would happen if you edited the current uncertain word.
+3. Choose **Keep** for this occurrence or **Edit** to apply the chosen method. **Keep** protects that span from neighboring padding. To decide in bulk, **All** edits every visible row and **None** keeps every visible row. The normal checkbox can change a decision later.
+4. Automatic export holds any file with unanswered prompts and continues with other files. After review, export the held files. Remove already exported files from the queue first to avoid creating extra copies. Changing levels reuses the transcript and retains decisions for the same occurrences in this session.
+
 ## Choosing an export
 
 | Save as | Result | When to use it |
 |---|---|---|
 | Clean copy | Media with the enabled edits applied | Ordinary audiobook and movie players |
+| Edit recipe | A single .hushcut.recipe.json file | Save reviewed decisions and playback instructions without rendering media |
 | Skip map | Three small files containing the intervals to skip | Skip matching passages with a compatible player |
 | Mute map | Three small files containing the intervals to silence | Keep the original timing with a compatible player |
 
 **Fast encoding** is on by default. Windows Media Foundation handles eligible 44.1 or 48 kHz mono and stereo AAC exports. An unavailable Windows encoder falls back to FFmpeg AAC. Other AAC sources, MP3, Opus and some surround formats use faster encoder settings where available. Fast mode can change quality and file size. Uncheck it to use the original encoder settings and two parallel renders. Recognition's Processor setting is separate. NVIDIA documents [NVENC video codecs](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvenc-application-note/index.html). This app uses the GPU for recognition and copies movie video directly.
+
+**Edit recipe** saves a portable, versioned file. Choose the method and click **Save recipes**. Cut becomes a playback skip. Mute and Beep retain the original duration. Even a file with every match kept can save a recipe. The [recipe format](RECIPE.md) describes how to interpret decisions and final intervals. This beta exports recipes. A recipe player and project import are future work.
 
 **Timing maps** avoid media rendering entirely. Choose Skip map or Mute map and click **Save maps**. The queue uses the same checked rows, manual adjustments, overlap merging and padding as a clean copy. Times are measured in the original recording, including the chosen movie track's start delay. The Edited button auditions the selected action in the short audio preview. The source stays untouched.
 
@@ -75,7 +98,7 @@ The **Review** settings on the right are saved between sessions. They apply to t
 
 Matching is case-insensitive and uses whole tokens. “ass” does not match “class”. Hyphens separate tokens. Straight and curly apostrophes are equivalent. Add inflections, contractions and likely alternate spellings explicitly. Phrases can cross a transcription checkpoint, with a maximum gap of one second between words. The longest phrase at a given start wins. Exact token matching works best for languages that separate words with spaces.
 
-**Review limits.** Listen to a representative section before processing a series. Music, overlapping speakers, names, low volume, accents and rapid speech can reduce recall. Only recognized words can be flagged. Review a missed word by trying another model or adding the spelling you heard the model use. The checked regions silence, replace or cut everything in those time spans, including music. Changing the list rematches transcripts automatically. Word lists and output preferences persist. Manual adjustments and checkboxes are session-only. Removing and later restoring a term may reset that term’s edits.
+**Review limits.** Listen to a representative section before processing a series. Music, overlapping speakers, names, low volume, accents and rapid speech can reduce recall. Only recognized words can be flagged. Review a missed word by trying another model or adding the spelling you heard the model use. The checked regions silence, replace or cut everything in those time spans, including music. Changing the list rematches transcripts automatically. Word lists and output preferences persist. Manual adjustments and checkboxes are session-only. Decisions are tied to transcript positions and reset when changing audio tracks or recognition models.
 
 ## Installation and maintenance
 
@@ -97,7 +120,7 @@ py -3.12 -m venv .build-env
 .\.build-env\Scripts\python.exe -m pip install -r requirements-build.txt
 .\.build-env\Scripts\python.exe -B -m unittest -v
 .\.build-env\Scripts\python.exe -B build_windows.py
-Start-Process .\dist\Hushcut-v1.0.0b2-windows-x64.exe -ArgumentList '--self-test' -Wait
+Start-Process .\dist\Hushcut-v1.0.0b3-windows-x64.exe -ArgumentList '--self-test' -Wait
 Get-Content .\hushcut-self-test.log
 ```
 

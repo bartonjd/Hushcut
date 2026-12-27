@@ -8,7 +8,8 @@ from time import monotonic
 from PySide6.QtCore import QThread, Signal
 from audio_engine import check, probe, regions, export, find_hits, index_words, Cancelled
 from recognition import signature, Recognizer
-from timings import COPY,write_map
+from timings import COPY,RECIPE,write_map,write_recipe
+from language import Policy
 from boundaries import custom_hits,refine
 
 @dataclass(eq=False)
@@ -26,15 +27,21 @@ class Track:
     error: str = ''
     audio: int = 0
     choices: list = field(default_factory=list)
+    history: dict = field(default_factory=dict)
 
-    def rematch(self, entries):
+    def rematch(self, entries, policy=None):
         if self.words is not None:
-            old = {(h.label,h.context,h.original or (h.start,h.end)):h for h in self.hits}
-            self.hits = find_hits(self.words,entries,self.index)
             for h in self.hits:
-                prev = old.get((h.label,h.context,(h.start,h.end)))
+                self.history[h.source] = h
+            self.hits = find_hits(self.words,entries,self.index)
+            if policy:
+                policy.classify(self.hits,self.words,self.index)
+            for h in self.hits:
+                prev = self.history.get(h.source)
                 if prev:
-                    h.enabled,h.start,h.end,h.original = prev.enabled,prev.start,prev.end,prev.original
+                    if prev.decided or (not prev.reason and not prev.enabled):
+                        h.decide(prev.enabled)
+                    h.start,h.end,h.original = prev.start,prev.end,prev.original
                     h.limits = prev.limits
 
 @dataclass(frozen=True)
@@ -50,6 +57,7 @@ class Settings:
     fast: bool = True
     fit_custom: bool = True
     profanity: str = ''
+    policy: Policy | None = None
 
 class MovieScan(QThread):
     """Inspect stream metadata without holding up the GUI on a large network file."""
@@ -81,8 +89,11 @@ class Batch(QThread):
     def render(self, track, hits, sig, meta):
         try:
             check(self.stop)
+            if any(h.pending for h in hits):
+                self.event.emit(track,'review',None)
+                return
             spans = regions(hits,self.opts.pad)
-            if not spans:
+            if not spans and not (self.opts.output==RECIPE and hits):
                 self.event.emit(track,'skip',None)
                 return
             if signature(track.path)!=sig:
@@ -95,6 +106,8 @@ class Batch(QThread):
                     updated = monotonic()
             if self.opts.output==COPY:
                 path = export(track.path,meta,spans,self.opts.mode,self.opts.folder,self.stop,show,self.opts.fast)
+            elif self.opts.output==RECIPE:
+                path = write_recipe(track.path,meta,hits,self.opts.mode,self.opts.pad,self.opts.folder,self.stop)
             else:
                 path = write_map(track.path,meta,spans,self.opts.output,self.opts.folder,self.stop,sig)
             self.event.emit(track,'saved',path)
@@ -120,6 +133,8 @@ class Batch(QThread):
                         check(self.stop)
                         index = index_words(words)
                         hits = find_hits(words,self.opts.entries,index)
+                        if self.opts.policy:
+                            self.opts.policy.classify(hits,words,index)
                         if (sig==track.sig and track.model==self.opts.model and track.words is not None
                                 and track.meta.get('audio',0)==track.audio):
                             from dataclasses import replace

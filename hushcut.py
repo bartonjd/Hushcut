@@ -13,16 +13,18 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QPushButt
     QListWidgetItem,QPlainTextEdit,QLineEdit,QTableWidget,QTableWidgetItem,QHeaderView,
     QAbstractItemView,QFileDialog,QMessageBox,QScrollArea,QDialog,QDialogButtonBox,
     QProgressBar,QSizePolicy,QStackedWidget)
-from PySide6.QtGui import QColor,QPalette,QShortcut,QKeySequence
+from PySide6.QtGui import QShortcut,QKeySequence
 import audio_engine as a
 from jobs import Track,Batch,Settings,Recognizer,MovieScan
-from timings import COPY,SKIP,MUTE,OUTPUTS
+from timings import COPY,RECIPE,SKIP,MUTE,OUTPUTS
+from language import Policy,LEVELS,MILD,MODERATE,lines
+from appearance import set_theme
 from recognition import HOME,MODELS,atomic_json
 from preview import Waveform,icon
 from review import ReviewIndex,ReviewDelegate,RowPeek,HIGHLIGHT,masked_text,normalized
 
 HERE = Path(__file__).resolve().parent
-VERSION = '1.0.0b2'
+VERSION = '1.0.0b3'
 CONFIG = HOME/'settings.json'
 
 def label(text,name='',wrap=False):
@@ -93,6 +95,10 @@ class Window(QMainWindow):
         except (OSError,ValueError):
             prefs = {}
         self.builtins = prefs.get('builtins',a.DEFAULTS)
+        self.allowed = prefs.get('allowed','')
+        self.mild = frozenset(prefs.get('mild',MILD))
+        self.moderate = frozenset(prefs.get('moderate',MODERATE))
+        self.ask_words = prefs.get('ask_words','')
         self.profanity = a.phrase_tree(self.builtins)
         self.view = None
         self.view_track = None
@@ -102,6 +108,9 @@ class Window(QMainWindow):
         layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(0)
         layout.addWidget(self.sidebar())
+        self.dark.setChecked(prefs.get('dark',False))
+        set_theme(self.dark.isChecked())
+        self.dark.toggled.connect(set_theme)
         body = QWidget()
         main = column(body,0,0)
         panels = QHBoxLayout()
@@ -118,7 +127,11 @@ class Window(QMainWindow):
         self.soundtrack.currentIndexChanged.connect(self.choose_track)
         self.pad.valueChanged.connect(self.paint_spans)
         self.custom.textChanged.connect(lambda:self.timer.start())
+        self.builtin.toggled.connect(self.level.setEnabled)
+        self.builtin.toggled.connect(self.context_check.setEnabled)
         self.builtin.toggled.connect(self.rematch)
+        self.level.currentTextChanged.connect(self.rematch)
+        self.context_check.toggled.connect(self.rematch)
         self.mask.toggled.connect(self.change_mask)
         self.quiet.toggled.connect(self.quiet_changed)
         self.quiet_changed()
@@ -151,6 +164,8 @@ class Window(QMainWindow):
         box.addWidget(self.queue,1)
         self.remove = button('Remove selected',self.remove_selected)
         box.addWidget(self.remove)
+        self.dark = QCheckBox('Dark mode')
+        box.addWidget(self.dark)
         box.addSpacing(8)
         box.addWidget(label('●   Local processing','section'))
         box.addWidget(label('Audio stays on this PC.','small'))
@@ -237,7 +252,21 @@ class Window(QMainWindow):
         self.check_none = button('None',lambda:self.mark(False),'link')
         self.check_all.setToolTip('Check all visible rows')
         self.check_none.setToolTip('Uncheck all visible rows')
-        ed.addLayout(row(self.search,self.matches,self.check_all,self.check_none))
+        self.uncertain = QCheckBox('Review')
+        self.uncertain.setToolTip('Show only occurrences that need a Keep or Edit decision.')
+        self.uncertain.toggled.connect(lambda:self.filter(self.search.text()))
+        ed.addLayout(row(self.search,self.matches,self.uncertain,self.check_all,self.check_none))
+        self.decision = section('decision')
+        banner = QHBoxLayout(self.decision)
+        banner.setContentsMargins(10,5,8,5)
+        self.reason = label('','',True)
+        self.reason.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.keep_btn = button('Keep',lambda:self.resolve(False))
+        self.edit_btn = button('Edit',lambda:self.resolve(True))
+        banner.addWidget(self.reason,1)
+        banner.addWidget(self.keep_btn)
+        banner.addWidget(self.edit_btn)
+        ed.addWidget(self.decision)
         self.table = QTableWidget(0,4)
         self.delegate = ReviewDelegate(self.table)
         for col in (2,3):
@@ -277,6 +306,17 @@ class Window(QMainWindow):
         self.builtin = QCheckBox('Profanity filter')
         self.builtin.setChecked(p.get('builtin',True))
         box.addLayout(row(self.builtin,None,button('Edit list',self.edit_builtin,'link')))
+        self.level = combo(LEVELS,p.get('level',LEVELS[0]))
+        self.level.setEnabled(self.builtin.isChecked())
+        self.level_hint = label('','small',True)
+        box.addWidget(self.level)
+        box.addWidget(self.level_hint)
+        self.context_check = QCheckBox('Review ambiguous uses')
+        self.context_check.setToolTip('Pause export for uncertain meanings. Check each use with Keep or Edit.')
+        self.context_check.setChecked(p.get('context',True))
+        self.context_check.setEnabled(self.builtin.isChecked())
+        box.addWidget(self.context_check)
+        self.level_help()
         box.addLayout(row(label('Custom words','bold'),None,button('Import .txt',self.import_txt,'link')))
         self.custom = QPlainTextEdit()
         self.custom.setPlainText(p.get('custom',''))
@@ -367,11 +407,26 @@ class Window(QMainWindow):
         n = self.table.currentRow()
         return track.hits[n] if track and 0<=n<len(track.hits) else None
 
+    def level_help(self):
+        descriptions = ('Includes all listed terms except your allowed words.',
+                        'Filters moderate and strong language. Allows mild words.',
+                        'Filters only the strong group. Allows mild and moderate terms.')
+        text = descriptions[self.level.currentIndex()] if self.builtin.isChecked() else 'Only your custom words will be edited.'
+        self.level_hint.setText(text)
+
+    def policy(self):
+        return Policy(self.builtins,self.custom.toPlainText(),self.builtin.isChecked(),
+                      self.level.currentText(),self.allowed,self.ask_words,self.context_check.isChecked(),
+                      self.mild,self.moderate)
+
     def entries(self):
-        return (self.builtins+'\n' if self.builtin.isChecked() else '')+self.custom.toPlainText()
+        return self.policy().entries()
 
     def prefs(self):
         return dict(builtin=self.builtin.isChecked(),builtins=self.builtins,custom=self.custom.toPlainText(),
+                    dark=self.dark.isChecked(),level=self.level.currentText(),context=self.context_check.isChecked(),
+                    allowed=self.allowed,ask_words=self.ask_words,
+                    mild=sorted(self.mild),moderate=sorted(self.moderate),
                     output=self.outkind.currentText(),fast=self.fast.isChecked(),
                     mask=self.mask.isChecked(),quiet=self.quiet.isChecked(),fit_custom=self.fit_custom.isChecked(),
                     mode=self.mode.currentText(),pad=self.pad.value(),model=self.model.currentText(),
@@ -393,9 +448,13 @@ class Window(QMainWindow):
         self.folder.setEnabled(not self.busy)
         self.run_btn.setEnabled(active and not self.busy and not self.scans and bool(self.entries().strip()))
         self.run_btn.setText('Analyze + export' if self.auto.isChecked() else 'Analyze queue')
-        caption = 'Export edits' if self.outkind.currentText()==COPY else 'Save maps'
-        self.save_btn.setText(f'{caption} ({total})' if total else caption)
-        self.save_btn.setEnabled(total>0 and not self.busy and not self.scans)
+        recipe = self.outkind.currentText()==RECIPE
+        caption = {COPY:'Export edits',RECIPE:'Save recipes'}.get(self.outkind.currentText(),'Save maps')
+        count = sum(bool(t.hits) for t in self.tracks) if recipe else total
+        waiting = sum(h.pending for t in self.tracks for h in t.hits)
+        self.save_btn.setText(f'Review {waiting}' if waiting else (f'{caption} ({count})' if count else caption))
+        self.save_btn.setToolTip('Go to the next unresolved occurrence.' if waiting else '')
+        self.save_btn.setEnabled(bool(count or waiting) and not self.busy and not self.scans)
         self.soundtrack.setEnabled(not self.busy and bool(self.current() and self.current().choices))
         self.auto.setEnabled(not self.busy)
         self.cancel.setVisible(self.busy)
@@ -404,10 +463,18 @@ class Window(QMainWindow):
         for w in (self.begin,self.end,self.reset_time,self.check_all,self.check_none):
             w.setEnabled(not self.busy and bool(self.current_hit()))
         self.table.setEnabled(not self.busy)
+        self.decision.setEnabled(not self.busy)
+        self.uncertain.setEnabled(not self.busy)
         self.fit_btn.setEnabled(not self.busy and self.wave.data is not None)
         t = self.current()
+        hit = self.current_hit()
+        self.decision.setVisible(bool(hit and hit.pending))
+        self.reason.setText(hit.reason if hit and hit.pending else '')
         self.reveal.setVisible(bool(t and t.output))
         if t:
+            pending = sum(h.pending for h in t.hits)
+            self.uncertain.setText(f'Review ({pending})')
+            self.uncertain.setVisible(bool(pending or self.uncertain.isChecked()))
             n = sum(h.enabled for h in t.hits)
             self.checked.setText(f'{n} of {len(t.hits)} selected')
 
@@ -419,7 +486,9 @@ class Window(QMainWindow):
         item = self.queue.item(i)
         metrics = self.queue.fontMetrics()
         txt = metrics.elidedText(self.safe(t.path.name),Qt.ElideMiddle,154)
-        item.setText(txt+'\n'+metrics.elidedText(t.status,Qt.ElideRight,154))
+        pending = sum(h.pending for h in t.hits)
+        summary = f'{pending} to review' if pending and not t.error else t.status
+        item.setText(txt+'\n'+metrics.elidedText(summary,Qt.ElideRight,154))
         item.setToolTip(self.safe(str(t.path)+'\n'+(t.error or str(t.output or t.status))))
 
     def change_mask(self):
@@ -456,6 +525,7 @@ class Window(QMainWindow):
         self.view = None
         self.wave.reset()
         if not same:
+            self.uncertain.setChecked(False)
             self.search.blockSignals(True)
             self.search.clear()
             self.search.blockSignals(False)
@@ -490,7 +560,8 @@ class Window(QMainWindow):
             self.table.setRowCount(len(t.hits))
             for i,h in enumerate(t.hits):
                 tick = QTableWidgetItem()
-                tick.setCheckState(Qt.Checked if h.enabled else Qt.Unchecked)
+                tick.setCheckState(Qt.PartiallyChecked if h.pending else Qt.Checked if h.enabled else Qt.Unchecked)
+                tick.setToolTip(h.reason if h.pending else 'Checked rows are edited.')
                 self.table.setItem(i,0,tick)
                 self.table.setItem(i,1,QTableWidgetItem(a.stamp(h.start+self.delay())))
                 for j,model in enumerate(self.view.rows[i],2):
@@ -564,8 +635,15 @@ class Window(QMainWindow):
 
     def paint_spans(self):
         track = self.current()
-        self.wave.spans = a.regions(track.hits,self.pad.value()/1000) if track else []
         hit = self.current_hit()
+        hits = track.hits if track else []
+        if hit and hit.pending:
+            from dataclasses import replace
+            hits = [replace(x,enabled=True,decided=True) if x is hit else x for x in hits]
+            self.edited.setToolTip('Preview the proposed edit before choosing Keep or Edit.')
+        else:
+            self.edited.setToolTip('Preview checked edits.')
+        self.wave.spans = a.regions(hits,self.pad.value()/1000)
         if hit:
             left,right = a.interval(hit,self.pad.value()/1000)
             fitted = ' · Padding limited at fitted edges' if hit.limits!=(None,None) else ''
@@ -593,19 +671,62 @@ class Window(QMainWindow):
     def tick(self,cell):
         t = self.current()
         if t and cell.column()==0:
-            t.hits[cell.row()].enabled = cell.checkState()==Qt.Checked
-            self.paint_spans()
-            self.refresh()
+            hit = t.hits[cell.row()]
+            if cell.checkState()==Qt.PartiallyChecked:
+                return
+            hit.decide(cell.checkState()==Qt.Checked)
+            self.table.blockSignals(True)
+            cell.setToolTip('Checked rows are edited.')
+            self.table.blockSignals(False)
+            self.after_decision()
+
+    def resolve(self,enabled):
+        h = self.current_hit()
+        if not h or self.busy:
+            return
+        row = self.table.currentRow()
+        cell = self.table.item(row,0)
+        cell.setCheckState(Qt.Checked if enabled else Qt.Unchecked)
+        self.wave.stop()
+        if not self.uncertain.isChecked():
+            for i in range(row+1,len(self.current().hits)):
+                if self.current().hits[i].pending and not self.table.isRowHidden(i):
+                    self.table.selectRow(i)
+                    break
+
+    def after_decision(self):
+        t = self.current()
+        if t.status=='Needs review' and not any(h.pending for h in t.hits):
+            t.status = 'Ready to export'
+        self.show_track(t)
+        if self.uncertain.isChecked():
+            if any(h.pending for h in t.hits):
+                self.filter(self.search.text())
+            else:
+                self.uncertain.setChecked(False)
+        self.paint_spans()
+        self.refresh()
+
+    def next_review(self):
+        for i,t in enumerate(self.tracks):
+            if any(h.pending for h in t.hits):
+                self.queue.setCurrentRow(i)
+                self.search.clear()
+                self.uncertain.setChecked(True)
+                self.filter('')
+                self.message.setText('Keep preserves this use. Edit applies your chosen method.')
+                return True
+        return False
 
     def mark(self,enabled):
         self.table.blockSignals(True)
         for i,h in enumerate(self.current().hits):
             if not self.table.isRowHidden(i):
-                h.enabled = enabled
+                h.decide(enabled)
+                self.table.item(i,0).setToolTip('Checked rows are edited.')
                 self.table.item(i,0).setCheckState(Qt.Checked if enabled else Qt.Unchecked)
         self.table.blockSignals(False)
-        self.paint_spans()
-        self.refresh()
+        self.after_decision()
 
     def filter(self,text):
         self.peek.clear()
@@ -621,6 +742,8 @@ class Window(QMainWindow):
                 spans = cell.highlights(pattern,self.mask.isChecked())
                 self.table.item(i,j).setData(HIGHLIGHT,spans)
                 show = show or bool(spans)
+            if self.uncertain.isChecked() and not self.current().hits[i].pending:
+                show = False
             if self.table.isRowHidden(i)==show:
                 self.table.setRowHidden(i,not show)
             if show:
@@ -642,9 +765,12 @@ class Window(QMainWindow):
         self.timer.stop()
         if self.busy:
             return
+        self.level_help()
+        self.uncertain.setChecked(False)
+        policy = self.policy()
         for t in self.tracks:
             if t.words is not None:
-                t.rematch(self.entries())
+                t.rematch(policy.entries(),policy)
                 t.status = f'{len(t.hits)} matches'
                 self.show_track(t)
         self.review()
@@ -653,18 +779,54 @@ class Window(QMainWindow):
     def edit_builtin(self):
         dialog = QDialog(self)
         dialog.setWindowTitle('Profanity filter')
-        dialog.resize(380,540)
+        dialog.resize(760,580)
         box = column(dialog,18)
-        box.addWidget(label('One word or phrase per line.','sub'))
-        text = QPlainTextEdit(self.builtins)
-        box.addWidget(text)
-        box.addWidget(button('Restore defaults',lambda:text.setPlainText(a.DEFAULTS)))
+        box.addWidget(label('Language groups','bold'))
+        box.addWidget(label('Move a word between columns to change its level. Use one word or phrase per line. List entries stay masked in review when masking is on.','sub',True))
+        def editors(fields,stretch):
+            grid = QHBoxLayout()
+            result = []
+            for title,hint in fields:
+                layout = QVBoxLayout()
+                layout.addWidget(label(title,'bold'))
+                layout.addWidget(label(hint,'small',True))
+                edit = QPlainTextEdit()
+                edit.setMinimumHeight(62)
+                layout.addWidget(edit)
+                result.append(edit)
+                grid.addLayout(layout,1)
+            box.addLayout(grid,stretch)
+            return result
+        groups = editors([('Mild','Full list only'),('Moderate','Balanced and Full list'),
+                          ('Strong','Every active level')],2)
+        def fill(policy):
+            for edit,terms in zip(groups,policy.groups().values()):
+                edit.setPlainText('\n'.join(terms))
+        fill(self.policy())
+        box.addWidget(button('Restore default groups',lambda:fill(Policy(a.DEFAULTS,'')),'link'))
+        allowed,ask = editors([('Always allow','Exclude exact list entries at every level.'),
+                               ('Review every use','Ask for a decision on these active entries.')],1)
+        allowed.setPlainText(self.allowed)
+        ask.setPlainText(self.ask_words)
+        box.addWidget(label('Custom words bypass level and allow rules. Longer phrases are separate entries.','sub',True))
         buttons = QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel)
-        buttons.accepted.connect(dialog.accept)
+        def save_groups():
+            seen = set()
+            for edit in groups:
+                terms = lines(edit.toPlainText())
+                common = seen.intersection(terms)
+                if common:
+                    QMessageBox.warning(dialog,'Duplicate entry','Use only one group for '+terms[sorted(common)[0]]+'.')
+                    return
+                seen.update(terms)
+            dialog.accept()
+        buttons.accepted.connect(save_groups)
         buttons.rejected.connect(dialog.reject)
         box.addWidget(buttons)
         if dialog.exec():
-            self.builtins = text.toPlainText()
+            self.builtins = '\n'.join(edit.toPlainText() for edit in groups)
+            self.mild,self.moderate = (frozenset(lines(edit.toPlainText())) for edit in groups[:2])
+            self.allowed,self.ask_words = allowed.toPlainText(),ask.toPlainText()
             self.profanity = a.phrase_tree(self.builtins)
             self.rematch()
 
@@ -681,10 +843,13 @@ class Window(QMainWindow):
 
     def mode_hint(self):
         copy = self.outkind.currentText()==COPY
-        self.method_label.setVisible(copy)
-        self.mode.setVisible(copy)
+        recipe = self.outkind.currentText()==RECIPE
+        self.method_label.setVisible(copy or recipe)
+        self.mode.setVisible(copy or recipe)
         self.fast.setVisible(copy)
-        if copy:
+        if recipe:
+            text = 'One JSON file with edits and original playback times. Cut becomes Skip. No media or transcript.'
+        elif copy:
             text = {'Cut':'Shortens audio and adjusts chapters. Use a skip map for movies.',
                     'Mute':'Silences matches and keeps the timing.',
                     'Beep':'Replaces speech with an 880 Hz tone.'}[self.mode.currentText()]
@@ -743,6 +908,7 @@ class Window(QMainWindow):
                 self.track_options(t)
                 return
         t.audio = n
+        t.history.clear()
         t.words,t.index,t.hits,t.meta = None,[],[],{}
         t.sig = t.error = ''
         t.output = None
@@ -861,11 +1027,14 @@ class Window(QMainWindow):
             return
         if self.timer.isActive():
             self.rematch()
+        if not analyze and self.next_review():
+            return
         opts = Settings(MODELS[self.model.currentText()],self.device.currentText(),
                         self.entries(),self.edit_method(),self.pad.value()/1000,
                         self.dest.text(),self.auto.isChecked(),self.outkind.currentText(),self.fast.isChecked(),
-                        self.fit_custom.isChecked(),self.builtins)
-        tracks = [t for t in self.tracks if analyze or any(h.enabled for h in t.hits)]
+                        self.fit_custom.isChecked(),self.builtins,self.policy())
+        tracks = [t for t in self.tracks if analyze or any(h.enabled for h in t.hits)
+                  or (opts.output==RECIPE and t.hits)]
         if not tracks or not opts.entries.strip():
             return
         if ((not analyze or opts.automatic) and opts.output==COPY and opts.mode=='Cut'
@@ -902,6 +1071,8 @@ class Window(QMainWindow):
         else:
             self.fractions[t] = 1
             if kind=='ready':
+                if (t.sig,t.model)!=(data[4],data[5]):
+                    t.history.clear()
                 t.meta,t.words,t.index,t.hits,t.sig,t.model,t.runtime = data
                 t.status = f'{len(t.hits)} matches'
                 if doing_both:
@@ -911,9 +1082,11 @@ class Window(QMainWindow):
                 t.output = data
                 t.status = ('Saved  ·  '+str(sum(h.enabled for h in t.hits))+' edits'
                             if self.worker.opts.output==COPY else self.worker.opts.output+' saved')
-                if self.worker.opts.output!=COPY and data.name!=t.path.stem+'.hushcut.srt':
+                if self.worker.opts.output in (MUTE,SKIP) and data.name!=t.path.stem+'.hushcut.srt':
                     self.numbered_maps = True
                     t.status = 'Numbered map saved'
+            if kind=='review':
+                t.status = 'Needs review'
             if kind=='skip':
                 self.skipped += 1
                 t.status = 'Skipped  ·  no edits'
@@ -952,10 +1125,13 @@ class Window(QMainWindow):
             msg.append(f'{self.skipped} skipped')
         if self.failed:
             msg.append(f'{self.failed} failed')
+        waiting = sum(h.pending for t in self.tracks for h in t.hits)
+        if waiting:
+            msg.append(f'{waiting} to review')
         msg.append(f'{elapsed:.1f} s')
         self.message.setText('   •   '.join(msg))
         if self.numbered_maps:
-            self.message.setText(f'{self.saved} maps saved, {self.failed} failed. Existing maps kept. Check EDL names before playback.')
+            self.message.setText('   •   '.join(msg)+'   •   Check numbered EDL filenames.')
         self.refresh()
         if self.closing:
             self.close()
@@ -980,19 +1156,8 @@ def application():
     app = QApplication(sys.argv)
     app.setApplicationVersion(VERSION)
     app.setStyle('Fusion')
-    palette = app.palette()
-    palette.setColor(QPalette.Window,QColor('#f5f8f8'))
-    palette.setColor(QPalette.WindowText,QColor('#193842'))
-    palette.setColor(QPalette.Text,QColor('#193842'))
-    palette.setColor(QPalette.ButtonText,QColor('#193842'))
-    palette.setColor(QPalette.Button,QColor('#ffffff'))
-    palette.setColor(QPalette.Base,QColor('#ffffff'))
-    palette.setColor(QPalette.Highlight,QColor('#067965'))
-    palette.setColor(QPalette.HighlightedText,QColor('#ffffff'))
-    palette.setColor(QPalette.PlaceholderText,QColor('#768f97'))
-    app.setPalette(palette)
     QDir.addSearchPath('art',str(HERE))
-    app.setStyleSheet((HERE/'theme.qss').read_text(encoding='utf8').replace('url(','url(art:'))
+    set_theme(False)
     return app
 
 if __name__=='__main__':

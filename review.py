@@ -226,7 +226,7 @@ class ReviewDelegate(QStyledItemDelegate):
                 fmt.setFontWeight(QFont.Bold)
             if any(a<=left<b for a,b in occurrence):
                 fmt.setFontUnderline(True)
-                fmt.setUnderlineColor(QColor('#087965'))
+                fmt.setUnderlineColor(QColor('#64dfbd' if option.palette.base().color().lightness()<128 else '#087965'))
             if any(a<=left<b for a,b in lit):
                 fmt.setBackground(QColor('#ffdf79'))
                 fmt.setForeground(QColor('#302509'))
@@ -265,6 +265,6 @@ class ReviewDelegate(QStyledItemDelegate):
         painter.setClipRect(opt.rect)
         opt.widget.style().drawControl(QStyle.CE_ItemViewItem,opt,painter,opt.widget)
         layout,height = self.layout_for(opt,index,self.displayed_text(index))
-        painter.setPen(QColor('#173845'))
+        painter.setPen(opt.palette.text().color())
         layout.draw(painter,QPointF(opt.rect.x()+8,opt.rect.y()+(opt.rect.height()-height)/2))
         painter.restore()

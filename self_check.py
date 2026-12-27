@@ -15,6 +15,12 @@ def run(app,window,arguments):
     app.processEvents()
     assert not window.grab().isNull() and window.styleSheet() + app.styleSheet()
     print('Hushcut',app.applicationVersion(),'interface OK')
+    original_theme = window.dark.isChecked()
+    window.dark.setChecked(True)
+    app.processEvents()
+    assert app.palette().base().color().lightness()<128
+    window.dark.setChecked(original_theme)
+    print('Dark mode OK')
     for tool in (FF[0],PROBE):
         result = subprocess.run([tool,'-version'],capture_output=True,check=True,creationflags=QUIET)
         print(result.stdout.decode(errors='replace').splitlines()[0])
@@ -45,6 +51,11 @@ def run(app,window,arguments):
         refine(out,0,[test],stop,lambda *_:None)
         assert 1.95<test.start<2.05, 'Could not align to the end of a known silence'
         print('Word boundary fit OK')
+        from timings import write_recipe
+        import json
+        recipe = write_recipe(out,probe(out),[test],'Cut',.05,tmp,stop)
+        assert json.loads(recipe.read_text())['intervals'][0]['action']=='skip'
+        print('Edit recipe OK')
         if arguments:
             source = Path(arguments[0]).resolve()
             options = arguments[1] if len(arguments)>1 else 'Auto'
