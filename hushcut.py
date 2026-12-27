@@ -24,7 +24,7 @@ from preview import Waveform,icon
 from review import ReviewIndex,ReviewDelegate,RowPeek,HIGHLIGHT,masked_text,normalized
 
 HERE = Path(__file__).resolve().parent
-VERSION = '1.0.0b3'
+VERSION = '1.0.0b4'
 CONFIG = HOME/'settings.json'
 
 def label(text,name='',wrap=False):
@@ -220,6 +220,7 @@ class Window(QMainWindow):
         self.wave.available.connect(self.selection.setEnabled)
         self.wave.available.connect(lambda ready:self.fit_btn.setEnabled(ready and not self.busy))
         self.edited = button('▶  Edited',lambda:self.listen(True))
+        self.edited.setToolTip('Preview this row and nearby checked edits. Unchecked rows stay out of the export.')
         self.stop_sound = button('Stop',self.wave.stop,'link')
         self.wave.available.connect(self.original.setEnabled)
         self.wave.available.connect(self.edited.setEnabled)
@@ -637,12 +638,10 @@ class Window(QMainWindow):
         track = self.current()
         hit = self.current_hit()
         hits = track.hits if track else []
-        if hit and hit.pending:
+        if hit and (not hit.enabled or hit.pending):
+            # Audition this row as checked without changing the actual export decision.
             from dataclasses import replace
             hits = [replace(x,enabled=True,decided=True) if x is hit else x for x in hits]
-            self.edited.setToolTip('Preview the proposed edit before choosing Keep or Edit.')
-        else:
-            self.edited.setToolTip('Preview checked edits.')
         self.wave.spans = a.regions(hits,self.pad.value()/1000)
         if hit:
             left,right = a.interval(hit,self.pad.value()/1000)

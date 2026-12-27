@@ -1,7 +1,8 @@
-## Hushcut v1.0.0b3 for Windows x64
+## Hushcut v1.0.0b4 for Windows x64
 
-Download **Hushcut-v1.0.0b3-windows-x64.exe** and double-click it. You only need the EXE. It includes FFmpeg, ffprobe, Python and the desktop interface. The first analysis downloads the selected speech model if needed. CPU processing requires no separate installation. GPU recognition uses compatible NVIDIA libraries when available.
+Download **Hushcut-v1.0.0b4-windows-x64.exe** and double-click it. You only need the EXE. It includes FFmpeg, ffprobe, Python and the desktop interface. The first analysis downloads the selected speech model if needed. CPU processing requires no separate installation. GPU recognition uses compatible NVIDIA libraries when available.
 
+- **Edited** always previews the selected match, including unchecked rows and occurrences marked Keep. Nearby checked edits still play. Previewing leaves checkboxes, exported audio and recipes unchanged.
 - **Dark mode** is available at the bottom of the queue.
 - Choose **Full list**, **Balanced** or **Strong only**. Edit the three language groups and add exceptions with **Edit list**. Switch off the profanity filter to use just your custom words.
 - **Review ambiguous uses** flags potential literal meanings for a Keep or Edit decision. The batch waits to export affected files and continues processing other files.

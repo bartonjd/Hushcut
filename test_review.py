@@ -18,6 +18,50 @@ def transcript(text,terms):
     return t
 
 class ReviewTests(unittest.TestCase):
+    def test_edited_button_auditions_unchecked_row_without_changing_export(self):
+        import hushcut as h
+        import wave
+        from PySide6.QtCore import Qt
+        app = h.QApplication.instance() or h.application()
+        with TemporaryDirectory() as tmp, patch.object(h,'CONFIG',Path(tmp)/'prefs.json'), \
+                patch.object(h.Waveform,'load'), patch('preview.winsound.PlaySound'):
+            w = h.Window()
+            try:
+                t = transcript('one two three four','one\ntwo\nthree\nfour')
+                t.meta = dict(duration=4,codec='mp3')
+                w.tracks.append(t)
+                w.queue.addItem('test')
+                w.queue.setCurrentRow(0)
+                w.review()
+                w.pad.setValue(0)
+                w.table.selectRow(1)
+                w.table.item(2,0).setCheckState(Qt.Unchecked)
+                w.wave.start,w.wave.end = 0,4
+                w.wave.data = np.full((4*w.wave.rate,1),.3,dtype=np.float32)
+                w.wave.available.emit(True)
+                def playback(button):
+                    button.click()
+                    with wave.open(str(Path(w.wave.cache.name)/'sample.wav'),'rb') as f:
+                        return f.readframes(f.getnframes())
+                original = playback(w.original)
+                for method in ('Mute','Beep','Cut'):
+                    with self.subTest(method=method):
+                        w.mode.setCurrentText(method)
+                        w.table.item(1,0).setCheckState(Qt.Checked)
+                        checked = playback(w.edited)
+                        self.assertNotEqual(checked,original)
+                        w.table.item(1,0).setCheckState(Qt.Unchecked)
+                        self.assertEqual(playback(w.edited),checked)
+                        self.assertEqual(playback(w.original),original)
+                        self.assertEqual(w.table.item(1,0).checkState(),Qt.Unchecked)
+                        self.assertEqual(w.wave.spans,[(0,.5),(1,1.5),(3,3.5)])
+                        self.assertEqual(audio.regions(t.hits,0),[(0,.5),(3,3.5)])
+                w.table.selectRow(2)
+                self.assertEqual(w.wave.spans,[(0,.5),(2,2.5),(3,3.5)])
+            finally:
+                w.close()
+                app.processEvents()
+
     def test_partial_mask_each_word_in_phrase(self):
         phrase = "a go red blue apple"
         track = transcript("Vera: A go red-blue Apple! Vera",phrase+'\nVera')

@@ -56,6 +56,21 @@ def run(app,window,arguments):
         recipe = write_recipe(out,probe(out),[test],'Cut',.05,tmp,stop)
         assert json.loads(recipe.read_text())['intervals'][0]['action']=='skip'
         print('Edit recipe OK')
+        from jobs import Track
+        from audio_engine import index_words,regions
+        track = Track(demo,meta=probe(demo),words=[('sample',1.,2.)])
+        track.index = index_words(track.words)
+        track.rematch('sample')
+        window.tracks.append(track)
+        window.queue.addItem('sample')
+        window.queue.setCurrentRow(0)
+        window.review()
+        checked = window.wave.spans.copy()
+        window.table.item(0,0).setCheckState(Qt.Unchecked)
+        assert checked and window.wave.spans==checked
+        assert not regions(track.hits,window.pad.value()/1000)
+        window.wave.close_player()
+        print('Unchecked preview and export exclusion OK')
         if arguments:
             source = Path(arguments[0]).resolve()
             options = arguments[1] if len(arguments)>1 else 'Auto'
@@ -63,5 +78,4 @@ def run(app,window,arguments):
                 options,stop,lambda *_:None,cache=tmp)
             assert words, 'No speech detected in diagnostic input'
             print('Recognition OK',device,len(words),'words')
-    window.wave.close_player()
     print('PASS')
