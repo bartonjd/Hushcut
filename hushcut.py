@@ -25,7 +25,7 @@ from preview import Waveform,icon
 from review import ReviewIndex,ReviewDelegate,RowPeek,HIGHLIGHT,masked_text,normalized
 
 HERE = Path(__file__).resolve().parent
-VERSION = '1.0.0b5'
+VERSION = '1.0'
 CONFIG = HOME/'settings.json'
 
 def label(text,name='',wrap=False):

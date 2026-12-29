@@ -45,8 +45,10 @@ def build():
             raise RuntimeError('Icon creation failed')
         info = root/'version.txt'
         version = tuple(map(int,VERSION.replace('b','.').split('.')))
+        version += (0,)*(4-len(version))
+        flags = 2 if 'b' in VERSION else 0
         info.write_text(f"""VSVersionInfo(ffi=FixedFileInfo(filevers={version},prodvers={version},
-        mask=0x3f,flags=0x2,OS=0x40004,fileType=1,subtype=0,date=(0,0)),
+        mask=0x3f,flags={flags},OS=0x40004,fileType=1,subtype=0,date=(0,0)),
         kids=[StringFileInfo([StringTable('040904B0',[
         StringStruct('FileDescription','Hushcut audio and movie editor'),
         StringStruct('FileVersion','{VERSION}'),StringStruct('ProductName','Hushcut'),

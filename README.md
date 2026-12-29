@@ -2,9 +2,11 @@
 
 A Windows desktop editor for unprotected M4B, M4A, MP3, AAC and OGG recordings and MKV, MP4 and M4V movies. Hushcut finds words and phrases locally, lets you review each occurrence and saves a separate edited copy or timing map.
 
-## Windows x64 beta
+## Windows x64
 
-1. Copy **Hushcut-v1.0.0b5-windows-x64.exe** to a Windows x64 computer. It includes Python, Qt, the speech engine, FFmpeg and ffprobe. There is no installer. The EXE is unsigned.
+[Download Hushcut 1.0 for Windows x64](https://github.com/bartonjd/Hushcut/releases/download/v1.0/Hushcut-v1.0-windows-x64.exe)
+
+1. Copy **Hushcut-v1.0-windows-x64.exe** to a Windows x64 computer. It includes Python, Qt, the speech engine, FFmpeg and ffprobe. There is no installer. The EXE is unsigned.
 2. Double-click the EXE. Allow a few seconds for the app to unpack its tools in your Windows temporary folder.
 3. Choose **Auto** or **CPU**. The first analysis needs internet access to download the selected speech model if missing. Later runs reuse it. No separate software installation is required for CPU mode.
 
@@ -26,7 +28,7 @@ Use **…** in Output for another destination. **Reset folder** returns to savin
 - Use **Refresh matches** to refit new custom words or recheck matches against a completed transcript. Saved timing adjustments stay in place. **Resume analysis** indicates an incomplete transcript. Click **Analyze** to continue.
 - In a mixed queue, choose **Current file** to export a ready recording without waiting for others. **All files** analyzes only recordings that need it. After analysis, export covers ready files with new or changed edits or settings. If every eligible file was already exported in this queue, the button explicitly offers to save again.
 - For a portable backup, save a map or recipe. Choose **Load map** above the waveform and open the JSON file to restore the checkboxes and edit times. Confirm the queue-wide padding and method, then check **Save as**. A skip action sets the copy method to Cut. For a movie, use a Skip map or switch the copy method to Mute or Beep.
-- Use the same recording, audio track, model and set of matching occurrences. Hushcut checks a sample fingerprint and match positions before loading. Old beta transcripts still open, but earlier versions did not save recoverable occurrence data for this feature.
+- Use the same recording, audio track, model and set of matching occurrences. Hushcut checks a sample fingerprint and match positions before loading. Beta transcripts still open. Versions before beta 5 did not save recoverable occurrence data for this feature.
 
 ## Choosing language settings
 
@@ -128,7 +130,7 @@ py -3.12 -m venv .build-env
 .\.build-env\Scripts\python.exe -m pip install -r requirements-build.txt
 .\.build-env\Scripts\python.exe -B -m unittest -v
 .\.build-env\Scripts\python.exe -B build_windows.py
-Start-Process .\dist\Hushcut-v1.0.0b5-windows-x64.exe -ArgumentList '--self-test' -Wait
+Start-Process .\dist\Hushcut-v1.0-windows-x64.exe -ArgumentList '--self-test' -Wait
 Get-Content .\hushcut-self-test.log
 ```
 
